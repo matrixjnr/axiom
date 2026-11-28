@@ -39,14 +39,20 @@ automatically; add it to `axiom-bom` as well.
    `ORG_GRADLE_PROJECT_signingInMemoryKey` (armored private key),
    `ORG_GRADLE_PROJECT_signingInMemoryKeyId` (optional) and
    `ORG_GRADLE_PROJECT_signingInMemoryKeyPassword`.
-4. Provide the publishing target and token from secrets as Gradle properties
-   (`-Paxiom.publish.url=...`, `-Paxiom.publish.username=...`,
-   `-Paxiom.publish.password=...`); property names with dots cannot be set through
-   `ORG_GRADLE_PROJECT_` environment variables.
-5. Decide the Central upload mechanism. The build currently produces signed artifacts
-   in a Maven layout and can push to any Maven-style URL. The Central portal accepts a
-   bundle upload (zip of the signed repository layout, with checksums) or a staging
-   API; the release workflow does not do either yet.
+4. Generate a Central user token in the Portal account and add its two parts to the
+   protected `release` environment as `CENTRAL_TOKEN_USERNAME` and
+   `CENTRAL_TOKEN_PASSWORD`. The workflow base64-encodes `username:password` into the
+   Portal API `Bearer` header; no `settings.xml` is needed because publishing is done
+   by Gradle and curl.
+5. The release workflow uses the Central Publisher Portal bundle API. `./gradlew
+   publishReleaseRepository` writes a signed Maven layout to
+   `build/release-repository`; the workflow adds `.md5` and `.sha1` files for every
+   artifact, zips the layout with its `com/` root intact and POSTs the bundle with
+   `publishingType=USER_MANAGED`. Validation runs in the Portal, and the owner must
+   then press **Publish** there: pushing a tag never publishes to Central by itself.
+   A manual push to a Maven-style URL is still possible with
+   `-Paxiom.publish.url=... -Paxiom.publish.username=... -Paxiom.publish.password=...`
+   (property names with dots cannot be set through `ORG_GRADLE_PROJECT_` variables).
 6. GitHub Actions are pinned to full commit SHAs with the version as a trailing comment.
    To add or update one by hand, resolve the tag with
    `git ls-remote --tags https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` (for an
@@ -57,6 +63,16 @@ automatically; add it to `axiom-bom` as well.
    with required reviewers for the publishing job when it exists.
 8. Check that empty sources and Javadoc jars of the starter are accepted by Central.
    If they are not, add a package-less README resource or a placeholder class.
+
+## Manual release trigger
+
+Publishing never runs on a merge to `main`. The Release workflow starts only when a
+`v*` tag is pushed, or when it is run manually from the Actions tab with a `ref` input
+that names a tag (`v0.1.0`) or a release branch (`release/0.1.0`). Both paths run the
+same verification, build the signed bundle, upload it with `USER_MANAGED` publishing
+and wait for the owner to press Publish in the Central Portal. The `publish` job uses
+the `release` environment; keep required reviewers configured on that environment so
+an upload needs an explicit approval.
 
 ## Release checklist
 
@@ -71,11 +87,13 @@ automatically; add it to `axiom-bom` as well.
    Release workflow checks that the tag equals the project version and is not a
    SNAPSHOT, runs `check` and `compatibilityTest`, and uploads the unsigned Maven
    repository as a workflow artifact.
-7. Publish with signing: run the publish task with the signing secrets and
-   `-Paxiom.release=true -Paxiom.publish.url=...`:
-   `./gradlew publishAllPublicationsToRemoteRepository`. With that flag the build
-   refuses to publish while placeholders remain or the key is missing.
-8. Verify on Central that all nine modules, their `.module` files, signatures,
+7. The protected `release` environment must contain the signing key secrets from
+   step 3, the Central token secrets from step 4, and required reviewers. Pushing the
+   tag runs the `publish` job: it builds the signed repository, adds checksums, zips
+   the bundle, uploads it with `USER_MANAGED` and records the deployment ID and bundle
+   as workflow artifacts. No POM placeholder or missing key can pass the Gradle guard.
+8. In the Central Portal, wait for validation and press **Publish** for that
+   deployment. Verify that all published modules, their `.module` files, signatures,
    sources and Javadoc jars are present, then run the Maven and Gradle snippets from
    the README against the released version.
 9. Bump `version=` to the next `-SNAPSHOT` and add an empty `Unreleased` section.
