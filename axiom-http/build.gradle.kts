@@ -1,10 +1,15 @@
 plugins {
     id("axiom.java-library")
     id("axiom.integration-test")
+    id("axiom.fuzz")
 }
 
 dependencies {
     implementation(platform(libs.netty.bom))
+    // Test only: EmbeddedChannel drives RequestDecoder without a socket. The version comes from
+    // the same BOM as the production Netty modules.
+    testImplementation(platform(libs.netty.bom))
+    testImplementation(libs.netty.transport)
     implementation(libs.netty.http)
     implementation(libs.netty.http2)
     implementation(libs.netty.handler)

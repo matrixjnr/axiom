@@ -197,6 +197,61 @@ Test classes / tests per task, counted from the JUnit reports of `./gradlew clea
 | total | 136 / 1528 | 41 / 349 |
 
 `build-logic` has its own `test` task (2 / 20) that the root `check` runs through the included build.
+The counts above predate the fuzz targets: each of the four adds one test class to its module's
+`test` task and replays the empty input plus its committed seed files in regression mode (seven
+invocations each at the time of writing). No fuzz test runs in `integrationTest`.
+
+## Fuzzing
+
+Four coverage-guided Jazzer targets cover the protocol parsers. Each is a JUnit `@FuzzTest` in the
+module's normal test source, takes a `FuzzedDataProvider`, and is part of that module's `test` task
+in regression mode:
+
+| Module | Target | Safety invariant |
+| --- | --- | --- |
+| `axiom-core` | `com.jsgalactic.axiom.http.RequestFuzzTest.fuzzRawPaths` | A fuzzed method, path, query and request target either builds a request (and its `path()`, `query(name)` and route-template accessors work) or throws `IllegalArgumentException`/`InvalidRequestPathException`, never another exception. |
+| `axiom-http` | `com.jsgalactic.axiom.http.internal.HttpParsersFuzzTest.fuzzHttpParsers` | Fuzzed bytes drive `RequestDecoder` through an `EmbeddedChannel`: no failure escapes the connection's exception boundary, every decoded buffer is released, and `RequestTargets.originForm` returns a target or throws only `IllegalArgumentException`. |
+| `axiom-json` | `com.jsgalactic.axiom.json.internal.JacksonBodyCodecFuzzTest.fuzzJsonDecode` | `decode(bytes, Map.class)` and `decode(bytes, Item.class)` return a bounded value or throw `DecodeException`; no Jackson or I/O failure leaks, and an 8 KiB input cap bounds allocations even near the codec's limits. |
+| `axiom-security-jwt` | `com.jsgalactic.axiom.security.jwt.JwtFuzzTest.fuzzJwtParsers` | `Json.parseObject` throws only `IllegalArgumentException` for malformed JOSE JSON; `JwtAuthenticator.authenticate` answers with empty credentials or a 401 `invalid_token`, never another exception, and no token text appears in exception messages. |
+
+Jazzer 0.30.0 is pinned in `gradle/libs.versions.toml` and checksummed in
+`gradle/verification-metadata.xml`. `jazzer-junit` (which brings `FuzzedDataProvider`, the agent and
+the JUnit extension) is **test-only** in these four modules; it is not published and cannot reach a
+consumer's classpath. Jazzer's published JUnit baseline is 5.9, but its `@FuzzTest` uses only
+Jupiter/Platform APIs that are still present in JUnit 6.1.3: both regression mode and fuzzing mode
+were verified on the project's JUnit 6 runtime, so no module downgrades JUnit and no separate
+source set is needed.
+
+**Regression mode** (`./gradlew test`, part of `./gradlew check`) runs each target on the empty input
+and on every file in its committed seed corpus. It is fast and deterministic and needs no
+environment variable.
+
+**Fuzzing mode** runs one target per module JVM with a fixed seed and hard bounds:
+
+```sh
+./gradlew fuzz                       # root aggregate: all four targets
+./gradlew :axiom-http:fuzz           # one module
+```
+
+The `axiom.fuzz` convention sets `JAZZER_FUZZ=1` and passes libFuzzer
+`-seed=20261128 -runs=10000 -max_total_time=60 -timeout=10 -max_len=8192`, so a CI run terminates
+within one minute per target whichever bound is reached first. `fuzz` is deliberately not part of
+`check`; a finding makes the task fail and the CI job uploads the generated inputs.
+
+Seed corpora live in `src/test/resources/<package>/<TestClass>Inputs/<method>/` (for example
+`axiom-json/src/test/resources/com/jsgalactic/axiom/json/internal/JacksonBodyCodecFuzzTestInputs/fuzzJsonDecode/`)
+and contain valid and invalid examples: CRLF request lines, chunked bodies, malformed percent
+escapes, duplicate keys, deep nesting, malformed UTF-8 and non-canonical base64url. Jazzer writes a
+new finding to that same inputs directory and its generated corpus to
+`.cifuzz-corpus/<package>.<TestClass>/<method>/`; the latter is ignored by Git. Both directory
+patterns are marked `binary` in `.gitattributes` so Windows checkouts cannot change a seed. After a
+finding, commit the crashing input as a seed **and** add a named regression test in the module's
+ordinary test suite that asserts the fixed behavior. Re-running `./gradlew fuzz` with the fixed seed
+and committed corpus reproduces it.
+
+The Build workflow has a separate `fuzz` job (15-minute timeout) that runs `./gradlew fuzz
+--rerun-tasks --no-build-cache`. It needs no secret, blocks the `check` aggregate, and also runs on a
+weekly cron and on `workflow_dispatch`.
 
 ## Coverage
 
@@ -467,8 +522,9 @@ revisit it if dynamic versions or version ranges are ever introduced.
 ## Continuous integration
 
 The Build workflow (`.github/workflows/build.yml`, `contents: read`) runs on pushes to
-`main` and on pull requests. A new push to a pull request cancels the run for its previous
-head; runs on `main` are never cancelled. Jobs run in parallel, each on a fresh runner with
+`main`, on pull requests, on a weekly cron (`37 3 * * 1`) and on `workflow_dispatch`; no
+secret is used. A new push to a pull request cancels the run for its previous
+head; runs on `main`, scheduled runs and manual runs are never cancelled. Jobs run in parallel, each on a fresh runner with
 the Gradle cache of `gradle/actions/setup-gradle`:
 
 | Job | Runs | Timeout |
@@ -477,14 +533,17 @@ the Gradle cache of `gradle/actions/setup-gradle`:
 | `matrix` | `./gradlew -q unitTestMatrix`: prints the modules that have unit tests as the `unit` job's matrix | 10 min |
 | `unit` | `./gradlew <module>:test -Daxiom.requireAllocationTests=true -Daxiom.collectCoverage=true`, one job per module listed by `matrix`; uploads the module's test report on failure and its `test.exec` as `jacoco-unit-<module>` | 20 min |
 | `integration` | `./gradlew integrationTest -Daxiom.requireAllocationTests=true -Daxiom.collectCoverage=true` (axiom-http, integration-tests, examples/rest-api); uploads the test reports on failure and all `integrationTest.exec` files as `jacoco-integration` | 30 min |
+| `fuzz` | `./gradlew fuzz --rerun-tasks --no-build-cache`: the four Jazzer targets with a fixed seed, at most 10,000 executions and a 60-second budget each; uploads crash inputs on failure | 15 min |
 | `quality` | downloads the `jacoco-*` artifacts, runs `./gradlew aggregateCoverage`, uploads `build/reports/jacoco/aggregateCoverage/` (XML and HTML) as `coverage-report`, then the hello smoke run `./gradlew :examples:hello:run --args="--smoke"` | 30 min |
 | `stress` | repeats `:axiom-http:integrationTest` three times with every CPU busy; diagnostic only, not needed by `check` | 30 min |
 | `cross-os` | runs `:axiom-http:integrationTest` on macOS and Windows runners so the socket-buffer assumptions are exercised beyond Linux; diagnostic only | 30 min |
-| `check` | needs `build`, `matrix`, `unit`, `integration` and `quality` and fails unless each succeeded (it runs even when one failed or was cancelled) | 5 min |
+| `check` | needs `build`, `matrix`, `unit`, `integration`, `fuzz` and `quality` and fails unless each succeeded (it runs even when one failed or was cancelled) | 5 min |
 | `commits` | pull requests only: `./gradlew clean check` on each commit (below) | 90 min |
 
 Branch protection requires the status check named `check`; the aggregate job keeps that
-name, so the required check stays valid. `commits` is not part of `check`, as before. The
+name, so the required check stays valid. `commits` and the diagnostic `stress`/`cross-os`
+jobs are not part of `check`, as before. `fuzz` is part of `check` but remains separate from
+the test matrix so its longer, bounded runs do not slow the fast unit jobs. The
 `unit` matrix is generated by the root `unitTestMatrix` task (modules whose `test` task is
 enabled and that have a test class not tagged `integration`), so a new module with tests is
 picked up automatically; `integration` likewise picks up every `integrationTest` task through

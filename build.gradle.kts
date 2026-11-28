@@ -97,6 +97,17 @@ tasks.register("integrationTest") {
     dependsOn(testTasks("integrationTest"))
 }
 
+// Fuzzing is deliberately not part of `check`: `test` runs each target in fast, deterministic
+// regression mode against the committed seed corpus, while `fuzz` runs the four targets with the
+// fixed seed recorded in axiom.fuzz. See docs/build.md#fuzzing.
+tasks.register("fuzz") {
+    group = "verification"
+    description = "Runs every module's Jazzer fuzz target with a fixed seed and a bounded budget."
+    dependsOn(provider {
+        subprojects.filter { "fuzz" in it.tasks.names }.map { "${it.path}:fuzz" }
+    })
+}
+
 // The CI unit-test matrix is generated from this task, so a module with unit tests cannot be left
 // out of CI: `./gradlew -q unitTestMatrix` prints {"include":[{"module":..,"path":..},..]} for every
 // module whose `test` task is enabled and has at least one test class not tagged integration.

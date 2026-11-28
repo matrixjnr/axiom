@@ -10,3 +10,6 @@
 .kotlin/
 site/.bundle/
 site/vendor/
+# Jazzer's generated corpus is an artifact of a fuzz run; only the committed seed corpus under
+# src/test/resources is versioned.
+.cifuzz-corpus/

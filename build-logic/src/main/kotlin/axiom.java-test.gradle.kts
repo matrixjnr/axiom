@@ -61,7 +61,9 @@ tasks.named("check") { dependsOn(checkIntegrationTags) }
 // Per-module coverage: build/reports/jacoco/test/{html,jacocoTestReport.xml} from the execution
 // data of every Test task in the module. Runs those tests; not part of check.
 tasks.named<JacocoReport>("jacocoTestReport") {
-    dependsOn(tasks.withType<Test>())
+    // `fuzz` is a separate, potentially long-running task with an unbounded corpus; coverage
+    // reports must not pull it in.
+    dependsOn(tasks.withType<Test>().matching { it.name != "fuzz" })
     executionData.setFrom(fileTree(layout.buildDirectory.dir("jacoco")) { include("*.exec") })
     reports {
         xml.required = true
