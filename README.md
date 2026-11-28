@@ -397,9 +397,11 @@ in production. See [OpenAPI and Swagger](docs/openapi.md).
 ## Opt-in module examples
 
 [`examples/modules`](examples/modules) wires each opt-in adapter into a small application. Every
-example has a `main` method and a JUnit test that starts a real Axiom application in memory, so
-`./gradlew check` proves the adapters work from application code and not just from their own tests.
-The tests use `TestClient` everywhere except gRPC, which runs on an in-process server and channel.
+example has a `main` method that serves on port 8080 with real providers: H2 with HikariCP for
+JDBC, Hibernate on H2 for JPA and Narayana for JTA. Their JUnit tests drive the assembled stack
+through `TestClient` or, for `ProductionServerExample`, a live listener, so `./gradlew check`
+proves the adapters work with real providers from application code. gRPC uses an in-process server
+and channel. Provider dependencies are example-only and are never published by an adapter.
 
 | Command | Module shown |
 | --- | --- |
@@ -407,9 +409,10 @@ The tests use `TestClient` everywhere except gRPC, which runs on an in-process s
 | `./gradlew :examples:modules:runMicrometer` | `app.metrics(...)` publishing counters, gauges and timers |
 | `./gradlew :examples:modules:runGrpc` | a `BindableService` on its own gRPC listener |
 | `./gradlew :examples:modules:runGraphQl` | an application-owned `GraphQL` on `/graphql` |
-| `./gradlew :examples:modules:runJdbc` | a `Jdbc` gate around an application-owned `DataSource` |
-| `./gradlew :examples:modules:runJta` | `Jta` boundaries around handlers |
-| `./gradlew :examples:modules:runJpa` | a per-request EntityManager from `Jpa` |
+| `./gradlew :examples:modules:runJdbc` | a `Jdbc` gate around HikariCP/H2 |
+| `./gradlew :examples:modules:runJta` | `Jta` boundaries around Narayana transactions |
+| `./gradlew :examples:modules:runJpa` | a per-request Hibernate EntityManager from `Jpa` |
+| `./gradlew :examples:modules:runProductionServer` | the full stack on a live listener (`-Daxiom.port=...`) |
 | `./gradlew :examples:modules:runWebSocket` | a text and binary echo route on `/echo` |
 
 ## Build and test

@@ -35,8 +35,8 @@ abstract class CheckModuleBoundaries : DefaultTask() {
                 "axiom-grpc" to setOf("axiom-test"),
                 "axiom-graphql" to setOf("axiom-test", "axiom-http"),
                 "axiom-jdbc" to setOf("axiom-test", "axiom-http"),
-                "axiom-jta" to setOf("axiom-test"),
-                "axiom-jpa" to setOf("axiom-server")
+                "axiom-jta" to setOf("axiom-test", "axiom-http"),
+                "axiom-jpa" to setOf("axiom-server", "axiom-http")
             )
             val testOnlyModules = ModuleBoundaries.testOnlyModules
             // Third-party production dependencies are confined to the module that adapts them.

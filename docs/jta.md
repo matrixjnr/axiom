@@ -24,6 +24,23 @@ created. A wrong value fails at configuration time, with an exception that names
 without printing the supplied object. Nothing is bound until the middleware is registered on a
 route or with `app.use`.
 
+## Verified providers
+
+| Provider | Version | Verified by |
+| --- | --- | --- |
+| Narayana JTA (`org.jboss.narayana.jta:jta`) | 7.3.4.Final | `axiom-jta/src/test/java/com/jsgalactic/axiom/jta/JtaTest.java` and `JtaNarayanaLiveTest.java` |
+| Jakarta Transaction API | 2.0.1 | Same tests; the version is the one Narayana 7.3.4.Final uses and the one `axiom-jta` pins |
+| JBoss Transaction SPI | 8.0.0.Final | **Test/example-only** support dependency that Narayana's `jta` artifact declares as provided |
+
+The lighter `jta` artifact is used instead of the `narayana-jta` uber jar. Narayana is a **test-only**
+dependency of `axiom-jta` and an example-only dependency of `examples/modules`; no transaction
+manager becomes a production dependency of an adapter or of core. The transaction manager is obtained
+through Narayana's public `com.arjuna.ats.jta.TransactionManager.transactionManager()` entry point.
+Each test points Narayana's object store at its own JUnit temp directory and terminates its recovery
+manager afterwards; the live-listener coverage is in `JtaNarayanaLiveTest`, and the full assembled
+stack is driven by
+`examples/modules/src/test/java/example/modules/ProductionServerExampleTest.java`.
+
 ## Registering a boundary
 
 ```java

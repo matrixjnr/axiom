@@ -20,6 +20,20 @@ dependencies {
 }
 ```
 
+## Verified providers
+
+| Provider | Version | Verified by |
+| --- | --- | --- |
+| Hibernate ORM | 7.4.16.Final | `axiom-jpa/src/test/java/com/jsgalactic/axiom/jpa/JpaTest.java` and `JpaHibernateH2IntegrationTest.java` |
+| H2 | 2.3.232 | The same tests, through the real persistence unit defined in `axiom-jpa/src/test/resources/META-INF/persistence.xml` |
+
+Hibernate and H2 are **test-only** dependencies of `axiom-jpa` and example-only dependencies of
+`examples/modules`. The adapter publishes neither, and `axiom-core` stays JDK-only. The tests read
+committed and rolled-back rows from a fresh EntityManager rather than checking recorded lifecycle
+events; the example server test
+`examples/modules/src/test/java/example/modules/ProductionServerExampleTest.java` drives the same
+providers through a live listener.
+
 ## Registering the middleware
 
 Build one adapter per factory and share it for the lifetime of the application:

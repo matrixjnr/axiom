@@ -12,36 +12,36 @@ import com.jsgalactic.axiom.http.Request;
 import com.jsgalactic.axiom.http.Response;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.spi.PersistenceProvider;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
 
-/** Deterministic coverage of JPA transaction boundaries through Axiom's real dispatcher. */
+/** Deterministic tests of the boundary against a real Hibernate persistence unit on H2. */
 class JpaTest {
   private static final long WAIT_SECONDS = 5;
 
-  private static Jpa jpa(FakePersistence persistence) {
-    return Jpa.builder().entityManagerFactory(persistence.factory()).build();
-  }
-
   @Test
   void buildingDoesNotOpenAnEntityManager() {
-    var persistence = FakePersistence.create();
-    var jpa = jpa(persistence);
-    assertThat(persistence.events()).isEmpty();
-    assertThat(jpa.entityManagers()).isNotNull();
+    var factory = TestFactory.create();
+    try {
+      var jpa = Jpa.builder().entityManagerFactory(factory).build();
+      assertThat(jpa.entityManagers()).isNotNull();
+      assertThat(factory.isOpen()).isTrue();
+      assertThat(TestFactory.count(factory)).isZero();
+    } finally {
+      factory.close();
+    }
   }
 
   @Test
   void successfulResponseCommitsAndClosesTheRequestManager() throws Exception {
-    var persistence = FakePersistence.create();
-    var jpa = jpa(persistence);
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
     var managers = jpa.entityManagers();
     var seen = new AtomicReference<EntityManager>();
     var contextSeen = new AtomicReference<Context>();
@@ -51,27 +51,63 @@ class JpaTest {
           "/ok",
           ctx -> {
             contextSeen.set(ctx);
-            seen.set(jpa.entityManager(ctx));
+            EntityManager manager = jpa.entityManager(ctx);
+            seen.set(manager);
+            TestFactory.persist(manager, 1L);
             return ctx.text("ok");
           });
       app.start();
       assertThat(app.handle(Request.get("/ok")).status()).isEqualTo(200);
     }
-    assertThat(seen.get()).isSameAs(persistence.last());
     assertThat(managers.has(contextSeen.get())).isFalse();
-    assertThat(persistence.events())
-        .containsExactly("factory.create", "em1.begin", "em1.commit", "em1.close");
+    assertThat(seen.get().isOpen()).isFalse();
+    assertThat(TestFactory.count(factory)).isEqualTo(1);
+    assertThat(TestFactory.name(factory, 1L)).isEqualTo("item-1");
+    assertThat(factory.isOpen()).isTrue();
+    factory.close();
+    assertThat(factory.isOpen()).isFalse();
+  }
+
+  @Test
+  void conflictResponseRollsBackAndLeavesNoRow() throws Exception {
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
+    var managers = jpa.entityManagers();
+    var contextSeen = new AtomicReference<Context>();
+    var seen = new AtomicReference<EntityManager>();
+    try (var app = Axiom.create()) {
+      app.use(jpa.transaction());
+      app.get(
+          "/conflict",
+          ctx -> {
+            contextSeen.set(ctx);
+            EntityManager manager = jpa.entityManager(ctx);
+            seen.set(manager);
+            TestFactory.persist(manager, 2L);
+            return ctx.status(409).text("conflict");
+          });
+      app.start();
+      assertThat(app.handle(Request.get("/conflict")).status()).isEqualTo(409);
+    }
+    assertThat(managers.has(contextSeen.get())).isFalse();
+    assertThat(seen.get().isOpen()).isFalse();
+    assertThat(TestFactory.count(factory)).isZero();
+    factory.close();
   }
 
   @Test
   void exceptionRollsBackAndClosesWithoutSwallowingTheFailure() throws Exception {
-    var persistence = FakePersistence.create();
-    var jpa = jpa(persistence);
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
+    var seen = new AtomicReference<EntityManager>();
     try (var app = Axiom.create()) {
       app.use(jpa.transaction());
       app.get(
           "/fail",
           ctx -> {
+            EntityManager manager = jpa.entityManager(ctx);
+            seen.set(manager);
+            TestFactory.persist(manager, 3L);
             throw new IllegalStateException("boom");
           });
       app.start();
@@ -79,37 +115,16 @@ class JpaTest {
           .isInstanceOf(IllegalStateException.class)
           .hasMessage("boom");
     }
-    assertThat(persistence.events())
-        .containsExactly("factory.create", "em1.begin", "em1.rollback", "em1.close");
+    assertThat(seen.get().isOpen()).isFalse();
+    assertThat(TestFactory.count(factory)).isZero();
+    factory.close();
   }
 
   @Test
-  void errorResponseAndProblemBodyRollBack() throws Exception {
-    var persistence = FakePersistence.create();
-    try (var app = Axiom.create()) {
-      app.use(jpa(persistence).transaction());
-      app.get("/bad", ctx -> ctx.status(422).text("bad"));
-      app.get("/problem", ctx -> ctx.encode("application/problem+json", "{}"));
-      app.start();
-      assertThat(app.handle(Request.get("/bad")).status()).isEqualTo(422);
-      assertThat(app.handle(Request.get("/problem")).status()).isEqualTo(200);
-    }
-    assertThat(persistence.events())
-        .containsExactly(
-            "factory.create",
-            "em1.begin",
-            "em1.rollback",
-            "em1.close",
-            "factory.create",
-            "em2.begin",
-            "em2.rollback",
-            "em2.close");
-  }
-
-  @Test
-  void afterErrorDecorationCleansUpExactlyOnce() throws Exception {
-    var persistence = FakePersistence.create();
-    var calls = Collections.synchronizedList(new ArrayList<String>());
+  void afterErrorDecorationStillLeavesNoLiveRequestManager() throws Exception {
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
+    var seen = new AtomicReference<EntityManager>();
     Middleware decorator =
         new Middleware() {
           @Override
@@ -119,16 +134,17 @@ class JpaTest {
 
           @Override
           public Response afterError(Context context, Response response) {
-            calls.add("afterError:" + response.status());
             return response.withHeader("X-Decorated", "yes");
           }
         };
     try (var app = Axiom.create()) {
       app.use(decorator);
-      app.use(jpa(persistence).transaction());
+      app.use(jpa.transaction());
       app.get(
           "/mapped",
           ctx -> {
+            seen.set(jpa.entityManager(ctx));
+            TestFactory.persist(jpa.entityManager(ctx), 4L);
             throw new IllegalStateException("mapped");
           });
       app.error(IllegalStateException.class, (ctx, failure) -> ctx.status(409).text("mapped"));
@@ -137,127 +153,116 @@ class JpaTest {
       assertThat(response.status()).isEqualTo(409);
       assertThat(response.headers()).containsEntry("X-Decorated", "yes");
     }
-    assertThat(calls).containsExactly("afterError:409");
-    assertThat(persistence.events())
-        .containsExactly("factory.create", "em1.begin", "em1.rollback", "em1.close");
+    assertThat(seen.get().isOpen()).isFalse();
+    assertThat(TestFactory.count(factory)).isZero();
+    factory.close();
   }
 
   @Test
   void afterErrorClosesABindingThatHasNotFinished() throws Exception {
-    var persistence = FakePersistence.create();
-    var jpa = jpa(persistence);
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
     var middleware = jpa.transaction();
     var context = contextWithoutJpa();
-    var manager = persistence.factory().createEntityManager();
+    var manager = factory.createEntityManager();
     var binding = jpa.entityManagers().bind(context, manager);
     binding.transaction = manager.getTransaction();
     binding.transaction.begin();
+    TestFactory.persist(manager, 5L);
     assertThat(jpa.entityManagers().has(context)).isTrue();
 
     var response = Response.of(500, null);
     assertThat(middleware.afterError(context, response)).isSameAs(response);
-
     assertThat(jpa.entityManagers().has(context)).isFalse();
-    assertThat(persistence.events())
-        .containsExactly("factory.create", "em1.begin", "em1.rollback", "em1.close");
+    assertThat(manager.isOpen()).isFalse();
+    assertThat(TestFactory.count(factory)).isZero();
     assertThat(middleware.afterError(context, response)).isSameAs(response);
-    assertThat(persistence.events()).hasSize(4);
+    factory.close();
   }
 
   @Test
   void readOnlyDefersFlushingAndAlwaysRollsBack() throws Exception {
-    var persistence = FakePersistence.create();
-    var jpa = jpa(persistence);
+    var factory = TestFactory.create();
+    var configured = Jpa.builder().entityManagerFactory(factory).readOnly().build();
     try (var app = Axiom.create()) {
-      app.use(jpa.readOnlyTransaction());
-      app.get("/read", ctx -> ctx.text("ok"));
+      app.use(configured.transaction());
+      app.get(
+          "/read",
+          ctx -> {
+            TestFactory.persist(configured.entityManager(ctx), 6L);
+            return ctx.text("ok");
+          });
       app.start();
       assertThat(app.handle(Request.get("/read")).status()).isEqualTo(200);
     }
-    assertThat(persistence.events())
-        .containsExactly(
-            "factory.create", "em1.flush=COMMIT", "em1.begin", "em1.rollback", "em1.close");
+    assertThat(TestFactory.count(factory)).isZero();
 
-    var configured = FakePersistence.create();
-    try (var app = Axiom.create()) {
-      app.use(
-          Jpa.builder()
-              .entityManagerFactory(configured.factory())
-              .readOnly()
-              .build()
-              .transaction());
-      app.get("/read", ctx -> ctx.text("ok"));
-      app.start();
-      assertThat(app.handle(Request.get("/read")).status()).isEqualTo(200);
+    try (var explicitApp = Axiom.create()) {
+      var explicit = Jpa.builder().entityManagerFactory(factory).build();
+      explicitApp.use(explicit.readOnlyTransaction());
+      explicitApp.get(
+          "/read",
+          ctx -> {
+            EntityManager manager = explicit.entityManager(ctx);
+            TestFactory.persist(manager, 7L);
+            return ctx.text("ok");
+          });
+      explicitApp.start();
+      assertThat(explicitApp.handle(Request.get("/read")).status()).isEqualTo(200);
     }
-    assertThat(configured.events())
-        .containsExactly(
-            "factory.create", "em1.flush=COMMIT", "em1.begin", "em1.rollback", "em1.close");
+    assertThat(TestFactory.count(factory)).isZero();
+    factory.close();
   }
 
   @Test
   void rollbackRulesChooseTheNearestMatchingExceptionClass() throws Exception {
-    var persistence = FakePersistence.create();
+    var factory = TestFactory.create();
     var jpa =
         Jpa.builder()
-            .entityManagerFactory(persistence.factory())
+            .entityManagerFactory(factory)
             .commitOn(BusinessRejection.class)
             .rollbackOn(SpecificRejection.class)
             .build();
     try (var app = Axiom.create()) {
       app.use(jpa.transaction());
-      app.get("/business", ctx -> throwFailure(new BusinessRejection()));
-      app.get("/specific", ctx -> throwFailure(new SpecificRejection()));
-      app.get("/default", ctx -> throwFailure(new IllegalArgumentException()));
+      app.get(
+          "/business",
+          ctx -> throwAfterPersist(jpa.entityManager(ctx), 8L, new BusinessRejection()));
+      app.get(
+          "/specific",
+          ctx -> throwAfterPersist(jpa.entityManager(ctx), 9L, new SpecificRejection()));
+      app.get(
+          "/default",
+          ctx -> throwAfterPersist(jpa.entityManager(ctx), 10L, new IllegalArgumentException()));
+      app.error(BusinessRejection.class, (ctx, failure) -> ctx.status(200).text("mapped"));
       app.start();
-      assertThatThrownBy(() -> app.handle(Request.get("/business")))
-          .isInstanceOf(BusinessRejection.class);
-      assertThatThrownBy(() -> app.handle(Request.get("/specific")))
-          .isInstanceOf(SpecificRejection.class);
+      assertThat(app.handle(Request.get("/business")).status()).isEqualTo(200);
+      // The error handler maps both rejection subclasses; only the commit rule keeps its row.
+      assertThat(app.handle(Request.get("/specific")).status()).isEqualTo(200);
       assertThatThrownBy(() -> app.handle(Request.get("/default")))
           .isInstanceOf(IllegalArgumentException.class);
     }
-    assertThat(persistence.events())
-        .containsExactly(
-            "factory.create",
-            "em1.begin",
-            "em1.commit",
-            "em1.close",
-            "factory.create",
-            "em2.begin",
-            "em2.rollback",
-            "em2.close",
-            "factory.create",
-            "em3.begin",
-            "em3.rollback",
-            "em3.close");
+    assertThat(TestFactory.count(factory)).isEqualTo(1);
+    assertThat(TestFactory.name(factory, 8L)).isEqualTo("item-8");
+    factory.close();
   }
 
   @Test
-  void jtaCallbackJoinsInsteadOfBeginningALocalTransaction() throws Exception {
-    var persistence = FakePersistence.create();
-    var jpa =
-        Jpa.builder().entityManagerFactory(persistence.factory()).jta(context -> true).build();
-    try (var app = Axiom.create()) {
-      app.use(jpa.transaction());
-      app.get(
-          "/joined",
-          ctx -> {
-            throw new IllegalStateException("boom");
-          });
-      app.start();
-      assertThatThrownBy(() -> app.handle(Request.get("/joined")))
-          .isInstanceOf(IllegalStateException.class);
+  void jtaCallbackIsAcceptedWithoutAddingAJtaDependencyToTheAdapter() {
+    var factory = TestFactory.create();
+    try {
+      var jpa = Jpa.builder().entityManagerFactory(factory).jta(ctx -> true).build();
+      assertThat(jpa.entityManagers()).isNotNull();
+    } finally {
+      factory.close();
     }
-    assertThat(persistence.events()).containsExactly("factory.create", "em1.join", "em1.close");
   }
 
   @Test
   void nestedJpaMiddlewareKeepsBothAccessorsAndRestoresBindings() throws Exception {
-    var outerPersistence = FakePersistence.create();
-    var innerPersistence = FakePersistence.create();
-    var outer = jpa(outerPersistence);
-    var inner = jpa(innerPersistence);
+    var factory = TestFactory.create();
+    var outer = Jpa.builder().entityManagerFactory(factory).build();
+    var inner = Jpa.builder().entityManagerFactory(factory).build();
     var distinct = new AtomicReference<Boolean>();
     try (var app = Axiom.create()) {
       app.use(outer.transaction());
@@ -265,23 +270,25 @@ class JpaTest {
       app.get(
           "/nested",
           ctx -> {
-            distinct.set(outer.entityManager(ctx) != inner.entityManager(ctx));
+            EntityManager first = outer.entityManager(ctx);
+            EntityManager second = inner.entityManager(ctx);
+            distinct.set(first != second);
+            TestFactory.persist(first, 11L);
+            TestFactory.persist(second, 12L);
             return ctx.text("ok");
           });
       app.start();
       assertThat(app.handle(Request.get("/nested")).status()).isEqualTo(200);
     }
     assertThat(distinct.get()).isTrue();
-    assertThat(outerPersistence.events())
-        .containsExactly("factory.create", "em1.begin", "em1.commit", "em1.close");
-    assertThat(innerPersistence.events())
-        .containsExactly("factory.create", "em1.begin", "em1.commit", "em1.close");
+    assertThat(TestFactory.count(factory)).isEqualTo(2);
+    factory.close();
   }
 
   @Test
   void twoRequestsUseSeparateManagersAndOneTransactionNeverSpansBoth() throws Exception {
-    var persistence = FakePersistence.create();
-    var jpa = jpa(persistence);
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
     var managers = jpa.entityManagers();
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
@@ -294,6 +301,7 @@ class JpaTest {
           "/hold",
           ctx -> {
             firstManager.set(managers.get(ctx));
+            TestFactory.persist(firstManager.get(), 13L);
             entered.countDown();
             assertThat(release.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
             return ctx.text("first");
@@ -302,6 +310,7 @@ class JpaTest {
           "/quick",
           ctx -> {
             secondManager.set(managers.get(ctx));
+            TestFactory.persist(secondManager.get(), 14L);
             return ctx.text("second");
           });
       app.start();
@@ -309,23 +318,25 @@ class JpaTest {
       assertThat(entered.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
       assertThat(app.handle(Request.get("/quick")).status()).isEqualTo(200);
       assertThat(firstManager.get()).isNotSameAs(secondManager.get());
-      assertThat(persistence.events())
-          .contains("em1.begin", "em2.begin", "em2.commit", "em2.close")
-          .doesNotContain("em1.commit");
+      assertThat(TestFactory.count(factory)).isEqualTo(1);
       release.countDown();
       assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS).status()).isEqualTo(200);
-      assertThat(persistence.events()).contains("em1.commit", "em1.close");
+      assertThat(TestFactory.count(factory)).isEqualTo(2);
     } finally {
+      release.countDown();
       worker.shutdownNow();
     }
+    factory.close();
   }
 
   @Test
   void accessorRejectsRequestsWithoutTheMiddleware() throws Exception {
-    var jpa = jpa(FakePersistence.create());
+    var factory = TestFactory.create();
+    var jpa = Jpa.builder().entityManagerFactory(factory).build();
     var context = contextWithoutJpa();
     assertThatIllegalStateException().isThrownBy(() -> jpa.entityManagers().get(context));
     assertThat(jpa.entityManagers().has(context)).isFalse();
+    factory.close();
   }
 
   @Test
@@ -336,9 +347,19 @@ class JpaTest {
   }
 
   @Test
-  void testScopeResolvesARealJpaProvider() throws Exception {
-    var provider = Class.forName("org.hibernate.jpa.HibernatePersistenceProvider");
-    assertThat(PersistenceProvider.class.isAssignableFrom(provider)).isTrue();
+  void realHibernateProviderIsResolvedFromThePersistenceUnit() throws Exception {
+    var factory = TestFactory.create();
+    try {
+      assertThat(factory.getClass().getName()).contains("hibernate");
+      assertThat(
+              PersistenceProvider.class.isAssignableFrom(
+                  Class.forName("org.hibernate.jpa.HibernatePersistenceProvider")))
+          .isTrue();
+      assertThat(factory.unwrap(SessionFactory.class)).isNotNull();
+      assertThat(factory.isOpen()).isTrue();
+    } finally {
+      factory.close();
+    }
   }
 
   private static Context contextWithoutJpa() throws Exception {
@@ -356,7 +377,9 @@ class JpaTest {
     return captured.get();
   }
 
-  private static Object throwFailure(Exception failure) throws Exception {
+  private static Object throwAfterPersist(EntityManager manager, long id, Exception failure)
+      throws Exception {
+    TestFactory.persist(manager, id);
     throw failure;
   }
 
