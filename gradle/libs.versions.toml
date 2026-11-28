@@ -1,6 +1,9 @@
 [versions]
 junit = "6.1.3"
 assertj = "3.27.7"
+# Coverage-guided fuzzing of protocol parsers. Test only; Jazzer's JUnit integration runs on the
+# project's JUnit 6 runtime (verified by the fuzz tasks and regression tests).
+jazzer = "0.30.0"
 jmh = "1.37"
 netty = "4.2.20.Final"
 jackson = "2.23.0"
@@ -47,6 +50,8 @@ netty-http = { module = "io.netty:netty-codec-http" }
 # HTTP/2 is opt-in through ListenerOptions.http2; axiom-core has no transport dependency.
 netty-http2 = { module = "io.netty:netty-codec-http2" }
 netty-handler = { module = "io.netty:netty-handler" }
+# Test only: EmbeddedChannel for the request-decoder fuzz target, aligned by the Netty BOM.
+netty-transport = { module = "io.netty:netty-transport" }
 # Compile-time only: the optional native transports (the native libraries are not dependencies of axiom-http).
 netty-classes-epoll = { module = "io.netty:netty-transport-classes-epoll" }
 netty-classes-kqueue = { module = "io.netty:netty-transport-classes-kqueue" }
@@ -60,6 +65,8 @@ junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+# Test only, added to the four fuzzed modules; FuzzedDataProvider is what OSS-Fuzz/CIFuzz detects.
+jazzer-junit = { module = "com.code-intelligence:jazzer-junit", version.ref = "jazzer" }
 jmh-core = { module = "org.openjdk.jmh:jmh-core", version.ref = "jmh" }
 jmh-generator = { module = "org.openjdk.jmh:jmh-generator-annprocess", version.ref = "jmh" }
 jakarta-validation-api = { module = "jakarta.validation:jakarta.validation-api", version.ref = "jakarta-validation" }

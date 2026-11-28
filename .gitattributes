@@ -4,6 +4,9 @@ gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
 *.api text eol=lf
+# Fuzz seeds are arbitrary bytes; never normalize their line endings. Generated corpora are local.
+**/src/test/resources/**/*FuzzTestInputs/** binary
+**/.cifuzz-corpus/** binary
 /axiom-openapi/src/test/resources/golden/*.json text eol=lf
 
 # Every change adds a bullet under "Unreleased"; keep both sides when branches merge.

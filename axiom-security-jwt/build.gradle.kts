@@ -1,4 +1,7 @@
-plugins { id("axiom.java-library") }
+plugins {
+    id("axiom.java-library")
+    id("axiom.fuzz")
+}
 
 // JDK only: JSON parsing and signature verification use no third-party library.
 dependencies {

@@ -1,4 +1,7 @@
-plugins { id("axiom.java-library") }
+plugins {
+    id("axiom.java-library")
+    id("axiom.fuzz")
+}
 
 dependencies {
     implementation(project(":axiom-core"))
