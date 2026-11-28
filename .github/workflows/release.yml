@@ -1,9 +1,18 @@
 name: Release
-# Skeleton: builds and verifies a tagged release and keeps the unsigned artifacts as a workflow
-# artifact. It does not publish or create a GitHub release; see docs/releasing.md.
+# Verifies a tagged release, builds a signed Central Portal bundle and uploads it for validation.
+# Upload uses USER_MANAGED: the owner must still press Publish in the Portal after validation.
+# See docs/releasing.md for the protected environment and secrets this job requires.
 on:
+  # Publishing is never triggered by a merge to main: only an explicit v* tag push, or a
+  # manual dispatch naming that tag, can start a release.
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Release tag (v0.1.0) or release branch (release/0.1.0) to publish from'
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -11,28 +20,99 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      - name: Tag must match the project version
+      - name: Tag or release branch must match the project version
         env:
-          TAG: ${{ github.ref_name }}
+          REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
         run: |
           version="$(sed -n 's/^version=//p' gradle.properties)"
-          if [ "$TAG" != "v$version" ]; then
-            echo "Tag $TAG does not match project version $version" >&2
-            exit 1
-          fi
           case "$version" in *-SNAPSHOT) echo "Refusing to release a SNAPSHOT version" >&2; exit 1;; esac
+          case "$REF" in
+            refs/tags/*) tag="${REF#refs/tags/}";;
+            *) tag="$REF";;
+          esac
+          case "$tag" in
+            v*) if [ "$tag" != "v$version" ]; then
+                  echo "Tag $tag does not match project version $version" >&2
+                  exit 1
+                fi;;
+            *) echo "Releasing from $tag at version $version (manual dispatch)";;
+          esac
       - run: ./gradlew clean check --no-build-cache
       - run: mvn --version
       - run: ./gradlew compatibilityTest --no-build-cache
-      - name: Collect artifacts
+      - name: Collect unsigned artifacts
         run: ./gradlew publishCompatRepo --no-build-cache
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: maven-repository
           path: build/compat-repo
+          if-no-files-found: error
+  publish:
+    needs: release-build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Build signed release repository
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.ORG_GRADLE_PROJECT_signingInMemoryKey }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.ORG_GRADLE_PROJECT_signingInMemoryKeyId }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.ORG_GRADLE_PROJECT_signingInMemoryKeyPassword }}
+        run: ./gradlew publishReleaseRepository --no-build-cache
+      - name: Add required checksums and bundle the Maven layout
+        run: |
+          set -euo pipefail
+          cd build/release-repository
+          find . -type f ! -name '*.asc' ! -name '*.md5' ! -name '*.sha1' -print0 |
+            while IFS= read -r -d '' file; do
+              md5sum "$file" | cut -d' ' -f1 > "$file.md5"
+              sha1sum "$file" | cut -d' ' -f1 > "$file.sha1"
+            done
+          zip -q -r ../central-bundle.zip .
+          cd ..
+          test -s central-bundle.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: central-bundle
+          path: build/central-bundle.zip
+          if-no-files-found: error
+      - name: Upload bundle to Central Publisher Portal
+        env:
+          CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${CENTRAL_TOKEN_USERNAME:?CENTRAL_TOKEN_USERNAME secret is required}"
+          : "${CENTRAL_TOKEN_PASSWORD:?CENTRAL_TOKEN_PASSWORD secret is required}"
+          token="$(printf '%s:%s' "$CENTRAL_TOKEN_USERNAME" "$CENTRAL_TOKEN_PASSWORD" | base64 -w0)"
+          version="$(sed -n 's/^version=//p' gradle.properties)"
+          deployment="$(
+            curl --fail-with-body --silent --show-error \
+              --request POST \
+              --header "Authorization: Bearer $token" \
+              --form "bundle=@build/central-bundle.zip" \
+              "https://central.sonatype.com/api/v1/publisher/upload?name=com.jsgalactic.axiom:${version}&publishingType=USER_MANAGED"
+          )"
+          printf 'Uploaded deployment ID: %s\n' "$deployment"
+          printf '%s\n' "$deployment" > build/central-deployment-id.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: central-deployment
+          path: build/central-deployment-id.txt
           if-no-files-found: error

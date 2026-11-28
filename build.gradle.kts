@@ -193,6 +193,21 @@ val publishCompatRepo = tasks.register("publishCompatRepo") {
             .map { "${it.path}:publishAllPublicationsToCompatRepository" }
     })
 }
+
+// Release staging: a signed Maven layout that the Release workflow bundles for the Central Portal.
+// It is never part of check and requires real POM metadata and a signing key (see the publish plugin).
+val releaseRepo = layout.buildDirectory.dir("release-repository")
+val cleanReleaseRepo = tasks.register<Delete>("cleanReleaseRepo") { delete(releaseRepo) }
+tasks.withType<PublishToMavenRepository>().configureEach { mustRunAfter(cleanReleaseRepo) }
+tasks.register("publishReleaseRepository") {
+    group = "publishing"
+    description = "Publishes signed release artifacts to build/release-repository."
+    dependsOn(cleanReleaseRepo)
+    dependsOn(provider {
+        subprojects.filter { it.pluginManager.hasPlugin("maven-publish") }
+            .map { "${it.path}:publishAllPublicationsToReleaseRepository" }
+    })
+}
 val compatVersion = project.version.toString()
 val windowsHost = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 val gradleLauncher = file(if (windowsHost) "gradlew.bat" else "gradlew").absolutePath

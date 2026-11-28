@@ -50,6 +50,7 @@ publishing {
                         id.set(providers.gradleProperty("axiom.pom.developerId"))
                         name.set(providers.gradleProperty("axiom.pom.developerName"))
                         url.set(providers.gradleProperty("axiom.pom.developerUrl"))
+                        providers.gradleProperty("axiom.pom.developerEmail").orNull?.let(email::set)
                     }
                 }
                 scm {
@@ -69,6 +70,12 @@ publishing {
         maven {
             name = "compat"
             url = uri(rootProject.layout.buildDirectory.dir("compat-repo"))
+        }
+        // Signed release repository. The release workflow zips this Maven layout, adds checksums
+        // and uploads it to the Central Publisher Portal; nothing here contacts Central.
+        maven {
+            name = "release"
+            url = uri(rootProject.layout.buildDirectory.dir("release-repository"))
         }
         // A remote target is configured from properties only; no credentials live in the repository.
         providers.gradleProperty("axiom.publish.url").orNull?.let { target ->
@@ -99,12 +106,13 @@ if (signingKey.isPresent) {
 
 tasks.withType<PublishToMavenRepository>().configureEach {
     val remote = repository?.name == "remote"
+    val release = repository?.name == "release"
     val releasing = providers.gradleProperty("axiom.release").map { it.toBoolean() }.orElse(false)
     val signed = providers.gradleProperty("signingInMemoryKey").isPresent
     val developerId = providers.gradleProperty("axiom.pom.developerId").orElse("TODO")
     val developerName = providers.gradleProperty("axiom.pom.developerName").orElse("TODO")
     doFirst {
-        if (releasing.get() && remote) {
+        if (release || (releasing.get() && remote)) {
             if (developerId.get().startsWith("TODO") || developerName.get().startsWith("TODO")) {
                 throw GradleException("Replace the axiom.pom.* placeholders in gradle.properties before a release")
             }
