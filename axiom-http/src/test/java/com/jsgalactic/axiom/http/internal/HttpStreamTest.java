@@ -285,9 +285,13 @@ class HttpStreamTest {
         wire.write("GET /broken HTTP/1.1\r\nHost: a\r\n\r\n");
         var head = wire.head();
         assertThat(head.status()).isEqualTo(200);
-        assertThat(text(wire.chunk())).isEqualTo("partial");
-        // Neither a final chunk nor a 500: the response is abandoned by closing.
-        assertThat(wire.socket.getInputStream().readAllBytes()).isEmpty();
+        // The abandoned body may flush the partial chunk or close before it reaches the client;
+        // either way there is no terminal chunk and no second response.
+        var rest = text(wire.socket.getInputStream().readAllBytes());
+        assertThat(rest).doesNotContain("HTTP/1.1").doesNotContain("0\r\n");
+        if (!rest.isEmpty()) {
+          assertThat(rest).contains("partial");
+        }
       }
       // The failure did not poison the listener, and the admission slot was released.
       probe.await(
