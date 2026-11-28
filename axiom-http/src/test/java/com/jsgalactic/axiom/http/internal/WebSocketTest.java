@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.jsgalactic.axiom.websocket.WebSocketHandler;
 import com.jsgalactic.axiom.websocket.WebSocketMessage;
 import com.jsgalactic.axiom.websocket.WebSocketSession;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -201,14 +202,23 @@ class WebSocketTest {
         wire.handshake("/ws");
         assertThat(connected.await(5, TimeUnit.SECONDS)).isTrue();
         session.get().observeReads(paused::countDown, resumed::countDown);
-        for (int i = 0; i < 40; i++) {
+        // The number of frames needed to fill the server's write buffer depends on the transport,
+        // so send until the observed pause arrives instead of assuming a fixed count.
+        for (int i = 0; i < 2000 && !paused.await(1, TimeUnit.MILLISECONDS); i++) {
           wire.frame(true, 2, SMALL);
         }
         assertThat(paused.await(10, TimeUnit.SECONDS)).isTrue();
         assertThat(session.get().reading()).isFalse();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        // Draining a frame may need to wait for the server to write more; a short socket timeout
+        // lets the loop keep checking the resume signal instead of failing on an empty read.
+        wire.timeout(2000);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (!session.get().reading() && System.nanoTime() < deadline) {
-          wire.read();
+          try {
+            wire.read();
+          } catch (SocketTimeoutException waiting) {
+            // No frame arrived yet; the deadline still bounds the wait.
+          }
         }
         assertThat(session.get().reading()).isTrue();
         assertThat(resumed.await(5, TimeUnit.SECONDS)).isTrue();
