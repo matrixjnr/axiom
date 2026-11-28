@@ -23,6 +23,17 @@ dependencies {
 The module depends on `axiom-core` and on `java.sql` from the JDK. No third-party production
 dependency is added and `axiom-core` is unchanged.
 
+## Verified providers
+
+| Provider | Version | Verified by |
+| --- | --- | --- |
+| H2 | 2.3.232 | `axiom-jdbc/src/test/java/com/jsgalactic/axiom/jdbc/JdbcTest.java` (real SQL, first/second `close`, opt-in connection cleanup) |
+| HikariCP | 7.0.2 | `axiom-jdbc/src/test/java/com/jsgalactic/axiom/jdbc/JdbcListenerTest.java` (live listener, bounded concurrency, no connection leak) |
+
+Both are **test-only** dependencies of `axiom-jdbc`, and example-only dependencies of
+`examples/modules`; the adapter itself keeps `java.sql` from the JDK and publishes no provider. The
+full stack is exercised by `examples/modules/src/test/java/example/modules/ProductionServerExampleTest.java`.
+
 ## Configuration and use
 
 ```java

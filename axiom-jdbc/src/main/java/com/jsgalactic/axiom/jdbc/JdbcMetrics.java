@@ -28,10 +28,13 @@ final class JdbcMetrics {
   private final Metrics metrics;
   private final AtomicBoolean reported = new AtomicBoolean();
   private final ConcurrentHashMap<Route, Series> series = new ConcurrentHashMap<>();
-  private final Series overflow = new Series(this, "other", "other");
+  private final Series overflow;
 
   JdbcMetrics(Metrics metrics) {
     this.metrics = metrics;
+    // Build the series only after the destination exists: an instance initializer would run
+    // before the constructor body and silently drop every measurement of the overflow series.
+    overflow = new Series(this, "other", "other");
   }
 
   /** Returns the bounded series of a matched route, or the overflow series when none matched. */

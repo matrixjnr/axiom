@@ -122,7 +122,21 @@ Tests are split into two Gradle tasks per module, both part of `check`:
   opens a real socket or starts a live listener (`ServerSocket`, `Socket`, `NettyServer.bind`,
   `app.listen`, `HttpClient`). It exists only in modules that apply the
   `axiom.integration-test` convention: `axiom-http`, `integration-tests`,
-  `examples/readme` and `examples/rest-api`. It runs from the same test source set and classpath as `test`.
+  `examples/readme` and `examples/rest-api`, the data adapters (`axiom-jdbc`, `axiom-jpa`,
+  `axiom-jta`) and `examples/modules`. It runs from the same test source set and classpath as `test`.
+
+The data-adapter tests now use real providers instead of stand-ins: H2 2.3.232 with HikariCP 7.0.2
+for `axiom-jdbc`, Hibernate ORM 7.4.16.Final with H2 for `axiom-jpa`, and Narayana JTA 7.3.4.Final
+(the lighter `jta` artifact) for `axiom-jta`. They are declared only in `test`, `testImplementation`
+or `testRuntimeOnly` configurations of those modules (and as example-only dependencies of
+`examples/modules`); no adapter publishes a provider and core remains JDK-only. Versions are pinned
+in `gradle/libs.versions.toml` and checksummed in `gradle/verification-metadata.xml` like every
+other external artifact. Each adapter's `integrationTest` covers a live listener or an end-to-end
+scenario, and `examples/modules` runs the full stack against a live listener in
+`ProductionServerExampleTest`. Run them with `./gradlew integrationTest` (all modules), or for one
+module `./gradlew :axiom-jdbc:integrationTest`, `:axiom-jpa:integrationTest`,
+`:axiom-jta:integrationTest` and `:examples:modules:integrationTest`. Narayana's tests point its
+object store at a JUnit temp directory per test and terminate the recovery manager afterwards.
 
 The tag is set per class, so a class that mixes embedded-channel and live-listener cases cannot
 be split by tag. Such classes are kept in two: `HttpLingerTest` and `HttpPipelineErrorTest` hold the
@@ -173,10 +187,14 @@ Test classes / tests per task, counted from the JUnit reports of `./gradlew clea
 | axiom-metrics | 2 / 18 | - |
 | axiom-otel | 2 / 6 | - |
 | axiom-metrics-micrometer | 1 / 2 | - |
+| axiom-jdbc | 1 / 10 | 1 / 2 |
+| axiom-jpa | 1 / 14 | 1 / 1 |
+| axiom-jta | 2 / 10 | 1 / 2 |
 | integration-tests | disabled | 13 / 89 |
 | examples/readme | 2 / 6 | 2 / 10 |
 | examples/rest-api | 1 / 3 | 1 / 1 |
-| total | 124 / 1486 | 37 / 343 |
+| examples/modules | 8 / 8 | 1 / 1 |
+| total | 136 / 1528 | 41 / 349 |
 
 `build-logic` has its own `test` task (2 / 20) that the root `check` runs through the included build.
 

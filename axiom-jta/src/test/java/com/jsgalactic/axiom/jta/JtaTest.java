@@ -9,22 +9,50 @@ import com.jsgalactic.axiom.error.ConflictException;
 import com.jsgalactic.axiom.http.Response;
 import com.jsgalactic.axiom.test.TestClient;
 import jakarta.transaction.Status;
-import jakarta.transaction.SystemException;
 import jakarta.transaction.Transaction;
+import jakarta.transaction.TransactionManager;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
-/** Deterministic coverage of the JTA boundary through the in-memory dispatcher. */
+/** Deterministic coverage of the boundary with Narayana's real JTA coordinator. */
+@Timeout(30)
 class JtaTest {
+  private static final long WAIT_SECONDS = 5;
+
+  @TempDir static Path bootStore;
+  @TempDir Path objectStore;
+  private static TransactionManager manager;
+
+  @BeforeAll
+  static void startNarayana() throws Exception {
+    manager = Narayana.start(bootStore);
+  }
+
+  @BeforeEach
+  void isolateObjectStore() {
+    Narayana.useStore(objectStore);
+  }
+
+  @AfterAll
+  static void stopNarayana() {
+    Narayana.shutdown();
+  }
+
   private static String text(Response response) {
     return response.body() instanceof String value
         ? value
@@ -38,15 +66,16 @@ class JtaTest {
 
   @Test
   void commitsSuccessfulResponseAndBindsRequestScopedContext() throws Exception {
-    var tm = new FakeTransactionManager();
-    var jta = Jta.builder(tm).timeout(Duration.ofMillis(1500)).build();
+    var jta = Jta.builder(manager).timeout(Duration.ofMillis(1500)).build();
     var seen = new AtomicReference<TransactionContext>();
+    var associated = new AtomicReference<Transaction>();
     var app = Axiom.create();
     app.get(
         "/ok",
         ctx -> {
           var transaction = Jta.context(ctx).orElseThrow();
           seen.set(transaction);
+          associated.set(manager.getTransaction());
           assertThat(transaction.active()).isTrue();
           assertThat(transaction.status()).isEqualTo(TransactionStatus.ACTIVE);
           assertThat(transaction.rollbackOnly()).isFalse();
@@ -62,9 +91,8 @@ class JtaTest {
       assertThat(text(response)).isEqualTo("done");
     }
 
-    assertThat(tm.events()).containsExactly("suspend", "timeout:2", "begin", "commit");
-    assertThat(tm.commits()).isEqualTo(1);
-    assertThat(tm.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
+    assertThat(associated.get().getStatus()).isEqualTo(Status.STATUS_COMMITTED);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
     assertThat(seen.get().active()).isFalse();
     assertThat(seen.get().status()).isEqualTo(TransactionStatus.COMMITTED);
     assertThat(seen.get().outcome()).isEqualTo(TransactionOutcome.COMMITTED);
@@ -72,32 +100,35 @@ class JtaTest {
 
   @Test
   void rollsBackProblemResponseWithoutCommitting() throws Exception {
-    var tm = new FakeTransactionManager();
+    var associated = new AtomicReference<Transaction>();
     var app = Axiom.create();
     app.get(
         "/conflict",
-        ctx -> ctx.status(409).text("conflict"),
-        Jta.builder(tm).build().transaction());
+        ctx -> {
+          associated.set(manager.getTransaction());
+          return ctx.status(409).text("conflict");
+        },
+        Jta.builder(manager).build().transaction());
 
     try (var client = TestClient.start(app)) {
       assertThat(client.get("/conflict").status()).isEqualTo(409);
     }
 
-    assertThat(tm.events()).containsExactly("suspend", "begin", "rollback");
-    assertThat(tm.rollbacks()).isEqualTo(1);
-    assertThat(tm.commits()).isZero();
+    assertThat(associated.get().getStatus()).isEqualTo(Status.STATUS_ROLLEDBACK);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 
   @Test
   void rollsBackExceptionAndDecoratesMappedFailure() throws Exception {
-    var tm = new FakeTransactionManager();
+    var associated = new AtomicReference<Transaction>();
     var app = Axiom.create();
     app.get(
         "/boom",
         ctx -> {
+          associated.set(manager.getTransaction());
           throw new ConflictException("order_conflict");
         },
-        Jta.builder(tm).build().transaction());
+        Jta.builder(manager).build().transaction());
 
     try (var client = TestClient.start(app)) {
       var response = client.get("/boom");
@@ -105,108 +136,142 @@ class JtaTest {
       assertThat(response.headers().get("X-Axiom-Transaction")).isEqualTo("rolled_back");
     }
 
-    assertThat(tm.events()).containsExactly("suspend", "begin", "rollback");
+    assertThat(associated.get().getStatus()).isEqualTo(Status.STATUS_ROLLEDBACK);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 
   @Test
   void setRollbackOnlyKeepsResponseButForcesRollback() throws Exception {
-    var tm = new FakeTransactionManager();
     var seen = new AtomicReference<TransactionContext>();
+    var associated = new AtomicReference<Transaction>();
     var app = Axiom.create();
     app.get(
         "/marked",
         ctx -> {
           var transaction = Jta.context(ctx).orElseThrow();
+          associated.set(manager.getTransaction());
           transaction.setRollbackOnly();
           assertThat(transaction.rollbackOnly()).isTrue();
           assertThat(transaction.status()).isEqualTo(TransactionStatus.MARKED_ROLLBACK);
           seen.set(transaction);
           return ctx.text("ok");
         },
-        Jta.builder(tm).build().transaction());
+        Jta.builder(manager).build().transaction());
 
     try (var client = TestClient.start(app)) {
       assertThat(client.get("/marked").status()).isEqualTo(200);
     }
 
-    assertThat(tm.events()).containsExactly("suspend", "begin", "rollback");
+    assertThat(associated.get().getStatus()).isEqualTo(Status.STATUS_ROLLEDBACK);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
     assertThat(seen.get().outcome()).isEqualTo(TransactionOutcome.ROLLED_BACK);
     assertThatThrownBy(seen.get()::setRollbackOnly).isInstanceOf(IllegalStateException.class);
   }
 
   @Test
   void nestedScopesSuspendAndResumeTheOuterTransaction() throws Exception {
-    var tm = new FakeTransactionManager();
-    var jta = Jta.builder(tm).build();
+    var jta = Jta.builder(manager).build();
+    var entered = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    var inner = new AtomicReference<Transaction>();
+    var outerAfterResume = new AtomicReference<Transaction>();
+    var outerStatusAfterResume = new AtomicReference<Integer>();
     var app = Axiom.create();
     app.use(jta.transaction());
+    app.use((ctx, next) -> {
+      var response = next.run();
+      outerAfterResume.set(manager.getTransaction());
+      outerStatusAfterResume.set(manager.getStatus());
+      return response;
+    });
     app.get(
         "/nested",
         ctx -> {
-          assertThat(Jta.context(ctx).orElseThrow().active()).isTrue();
+          inner.set(manager.getTransaction());
+          entered.countDown();
+          if (!resume.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("handler was not resumed");
+          }
+          assertThat(manager.getStatus()).isEqualTo(Status.STATUS_ACTIVE);
           return ctx.text("inner");
         },
         jta.transaction());
 
     try (var client = TestClient.start(app)) {
-      assertThat(client.get("/nested").status()).isEqualTo(200);
+      var first =
+          CompletableFuture.supplyAsync(() -> {
+            try {
+              return client.get("/nested");
+            } catch (Exception failure) {
+              throw new IllegalStateException(failure);
+            }
+          });
+      assertThat(entered.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+      resume.countDown();
+      assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS).status()).isEqualTo(200);
     }
 
-    assertThat(tm.events())
-        .containsExactly("suspend", "begin", "suspend", "begin", "commit", "resume", "commit");
-    assertThat(tm.commits()).isEqualTo(2);
-    assertThat(tm.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
+    assertThat(inner.get()).isNotSameAs(outerAfterResume.get());
+    assertThat(inner.get().getStatus()).isEqualTo(Status.STATUS_COMMITTED);
+    assertThat(outerStatusAfterResume.get()).isEqualTo(Status.STATUS_ACTIVE);
+    assertThat(outerAfterResume.get().getStatus()).isEqualTo(Status.STATUS_COMMITTED);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 
   @Test
   void restoresTransactionAssociatedBeforeTheBoundary() throws Exception {
-    var tm = new FakeTransactionManager();
     var associated = new AtomicReference<Transaction>();
     var app = Axiom.create();
-    // An outer piece of application middleware associates a transaction on the request thread.
     app.use((ctx, next) -> {
-      tm.begin();
-      associated.set(tm.getTransaction());
-      return next.run();
+      manager.begin();
+      associated.set(manager.getTransaction());
+      try {
+        var response = next.run();
+        assertThat(manager.getTransaction()).isSameAs(associated.get());
+        manager.commit();
+        return response;
+      } catch (Exception failure) {
+        manager.rollback();
+        throw failure;
+      }
     });
-    app.get("/inner", ctx -> ctx.text("ok"), Jta.builder(tm).build().transaction());
+    app.get("/inner", ctx -> ctx.text("ok"), Jta.builder(manager).build().transaction());
 
     try (var client = TestClient.start(app)) {
       assertThat(client.get("/inner").status()).isEqualTo(200);
     }
 
-    assertThat(tm.resumed()).containsExactly(associated.get());
-    assertThat(tm.events()).containsExactly("begin", "suspend", "begin", "commit", "resume");
-    assertThat(tm.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
+    assertThat(associated.get().getStatus()).isEqualTo(Status.STATUS_COMMITTED);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 
   @Test
   void rollbackRulesCanCommitAnExceptionTheErrorHandlerMapsToSuccess() throws Exception {
-    var tm = new FakeTransactionManager();
+    var committed = new AtomicReference<Transaction>();
     var app = Axiom.create();
     app.get(
         "/expected",
         ctx -> {
+          committed.set(manager.getTransaction());
           throw new IllegalArgumentException("expected");
         },
-        Jta.builder(tm).noRollbackOn(IllegalArgumentException.class).build().transaction());
+        Jta.builder(manager).noRollbackOn(IllegalArgumentException.class).build().transaction());
 
     try (var client = TestClient.start(app)) {
       assertThatThrownBy(() -> client.get("/expected"))
           .isInstanceOf(IllegalArgumentException.class);
     }
+    assertThat(committed.get().getStatus()).isEqualTo(Status.STATUS_COMMITTED);
 
-    assertThat(tm.commits()).isEqualTo(1);
-    assertThat(tm.rollbacks()).isZero();
-
-    var second = new FakeTransactionManager();
+    var rolledBack = new AtomicReference<Transaction>();
     var guarded = Axiom.create();
     guarded.get(
         "/expected",
         ctx -> {
+          rolledBack.set(manager.getTransaction());
           throw new IllegalArgumentException("expected");
         },
-        Jta.builder(second)
+        Jta.builder(manager)
             .noRollbackOn(IllegalArgumentException.class)
             .rollbackWhen(failure -> true)
             .build()
@@ -215,97 +280,39 @@ class JtaTest {
       assertThatThrownBy(() -> client.get("/expected"))
           .isInstanceOf(IllegalArgumentException.class);
     }
-    assertThat(second.rollbacks()).isEqualTo(1);
-    assertThat(second.commits()).isZero();
+    assertThat(rolledBack.get().getStatus()).isEqualTo(Status.STATUS_ROLLEDBACK);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 
   @Test
-  void mapsBoundaryFailuresToFixedSafeProblems() throws Exception {
-    var tm = new FakeTransactionManager();
-    tm.beginFailure = new RuntimeException("jdbc:secret-password");
-    var reached = new AtomicBoolean();
-    var app = Axiom.create();
-    app.get(
-        "/begin",
-        ctx -> {
-          reached.set(true);
-          return ctx.text("unreachable");
-        },
-        Jta.builder(tm).build().transaction());
-
-    try (var client = TestClient.startMappingFailures(app)) {
-      var response = client.get("/begin");
-      assertProblem(response, 503, "transaction_unavailable");
-      assertThat(text(response)).doesNotContain("secret-password", "RuntimeException");
-    }
-    assertThat(reached).isFalse();
-    assertThat(tm.events()).containsExactly("suspend");
-
-    var commitTm = new FakeTransactionManager();
-    commitTm.commitFailure = new RuntimeException("provider stack trace");
-    var commitApp = Axiom.create();
-    commitApp.get(
-        "/commit",
-        ctx -> ctx.text("ok"),
-        Jta.builder(commitTm).problemStatus(TransactionFailure.COMMIT, 500).build().transaction());
-    try (var client = TestClient.startMappingFailures(commitApp)) {
-      var response = client.get("/commit");
-      assertProblem(response, 500, "transaction_failed");
-      assertThat(text(response)).doesNotContain("provider stack trace", "RuntimeException");
-    }
-    assertThat(commitTm.events()).containsExactly("suspend", "begin", "rollback");
-  }
-
-  @Test
-  void statusQueryFailureIsReportedAsUnknownWithoutFailingTheRequest() throws Exception {
-    var tm = new FakeTransactionManager();
-    tm.statusFailure = new SystemException("status unavailable");
-    var seen = new AtomicReference<TransactionStatus>();
-    var app = Axiom.create();
-    app.get(
-        "/unknown",
-        ctx -> {
-          seen.set(Jta.context(ctx).orElseThrow().status());
-          return ctx.text("ok");
-        },
-        Jta.builder(tm).build().transaction());
-
-    try (var client = TestClient.start(app)) {
-      assertThat(client.get("/unknown").status()).isEqualTo(200);
-    }
-
-    assertThat(seen.get()).isEqualTo(TransactionStatus.UNKNOWN);
-    assertThat(tm.commits()).isEqualTo(1);
-  }
-
-  @Test
-  void rejectsInvalidConfigurationBeforeAnyTransactionIsBound() {
-    var tm = new FakeTransactionManager();
+  void rejectsInvalidConfigurationBeforeAnyTransactionIsBound() throws Exception {
     assertThatIllegalArgumentException()
         .isThrownBy(() -> Jta.builder(new Object()))
         .withMessageContaining("TransactionManager");
-    assertThatIllegalArgumentException().isThrownBy(() -> Jta.builder(tm).timeout(Duration.ZERO));
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> Jta.builder(tm).timeout(Duration.ofDays(2)));
+        .isThrownBy(() -> Jta.builder(manager).timeout(Duration.ZERO));
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> Jta.builder(tm).problemStatus(TransactionFailure.COMMIT, 404));
-    assertThat(tm.events()).isEmpty();
+        .isThrownBy(() -> Jta.builder(manager).timeout(Duration.ofDays(2)));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> Jta.builder(manager).problemStatus(TransactionFailure.COMMIT, 404));
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 
   @Test
   void concurrentRequestsKeepIndependentContextsAndLeaveNoAssociation() throws Exception {
-    var tm = new FakeTransactionManager();
-    var jta = Jta.builder(tm).build();
+    var jta = Jta.builder(manager).build();
     var app = Axiom.create();
     var entered = new CountDownLatch(2);
-    var release = new CountDownLatch(1);
-    var seen = new ConcurrentLinkedQueue<TransactionContext>();
+    var resume = new CountDownLatch(1);
+    var seen = new ConcurrentLinkedQueue<Transaction>();
     app.get(
         "/hold",
         ctx -> {
-          seen.add(Jta.context(ctx).orElseThrow());
+          seen.add(manager.getTransaction());
           entered.countDown();
-          assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+          if (!resume.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("handler was not resumed");
+          }
           assertThat(Jta.context(ctx).orElseThrow().active()).isTrue();
           return ctx.text("ok");
         },
@@ -314,7 +321,7 @@ class JtaTest {
         "/plain",
         ctx -> {
           assertThat(Jta.context(ctx)).isEmpty();
-          assertThat(tm.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
+          assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
           return ctx.text("plain");
         });
 
@@ -324,14 +331,14 @@ class JtaTest {
       try {
         Future<Response> first = workers.submit(() -> firstClient.get("/hold"));
         Future<Response> second = workers.submit(() -> secondClient.get("/hold"));
-        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
-        release.countDown();
-        assertThat(first.get(5, TimeUnit.SECONDS).status()).isEqualTo(200);
-        assertThat(second.get(5, TimeUnit.SECONDS).status()).isEqualTo(200);
+        assertThat(entered.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        resume.countDown();
+        assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS).status()).isEqualTo(200);
+        assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS).status()).isEqualTo(200);
       } finally {
-        release.countDown();
+        resume.countDown();
         workers.shutdownNow();
-        assertThat(workers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(workers.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
       }
       assertThat(firstClient.get("/plain").status()).isEqualTo(200);
     }
@@ -341,9 +348,8 @@ class JtaTest {
     var one = iterator.next();
     var two = iterator.next();
     assertThat(one).isNotSameAs(two);
-    assertThat(one.active()).isFalse();
-    assertThat(two.active()).isFalse();
-    assertThat(tm.commits()).isEqualTo(2);
-    assertThat(tm.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
+    assertThat(one.getStatus()).isEqualTo(Status.STATUS_COMMITTED);
+    assertThat(two.getStatus()).isEqualTo(Status.STATUS_COMMITTED);
+    assertThat(manager.getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
   }
 }

@@ -11,6 +11,9 @@ import com.jsgalactic.axiom.routing.Route;
 import com.jsgalactic.axiom.test.TestClient;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -22,7 +25,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-/** Deterministic tests: fake sources, latches and bounded waits, never a sleep. */
+/** Tests against a real H2 driver and HikariCP pool: latches and bounded waits, never a sleep. */
 @Timeout(30)
 class JdbcTest {
   private static String text(Response response) {
@@ -65,11 +68,11 @@ class JdbcTest {
   @Test
   void permitsAreReleasedAfterResponsesAndCountedOnBoundedSeries() throws Exception {
     var app = Axiom.create();
-    var source = new FakeDataSource();
+    var pool = RealPool.create(2);
     var metrics = new RecordingMetrics();
     app.metrics(metrics);
     app.get("/ok", ctx -> "ok");
-    Jdbc.builder(app, source).maxConnections(1).wait(Duration.ZERO).build().register();
+    Jdbc.builder(app, pool).maxConnections(1).wait(Duration.ZERO).build().register();
 
     try (var client = TestClient.start(app)) {
       assertThat(client.get("/ok").status()).isEqualTo(200);
@@ -90,6 +93,8 @@ class JdbcTest {
                 "reason",
                 JdbcMetrics.REASON))
         .isZero();
+    assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+    pool.close();
   }
 
   @Test
@@ -110,11 +115,7 @@ class JdbcTest {
         });
     var metrics = new RecordingMetrics();
     app.metrics(metrics);
-    Jdbc.builder(app, new FakeDataSource())
-        .maxConnections(1)
-        .wait(Duration.ZERO)
-        .build()
-        .register();
+    Jdbc.builder(app, RealPool.create(2)).maxConnections(1).wait(Duration.ZERO).build().register();
 
     try (var client = TestClient.start(app)) {
       var first = get(client, "/work");
@@ -157,7 +158,7 @@ class JdbcTest {
               return "order";
             });
     app.get("/other", ctx -> "other");
-    Jdbc.builder(app, new FakeDataSource())
+    Jdbc.builder(app, RealPool.create(4))
         .maxConnections(4)
         .routeLimit(orders, 1)
         .wait(Duration.ZERO)
@@ -189,7 +190,7 @@ class JdbcTest {
           }
           return "done";
         });
-    Jdbc.builder(app, new FakeDataSource()).maxConnections(1).build().register();
+    Jdbc.builder(app, RealPool.create(2)).maxConnections(1).build().register();
 
     try (var client = TestClient.start(app)) {
       var first = get(client, "/work");
@@ -215,11 +216,7 @@ class JdbcTest {
         ctx -> {
           throw new IllegalStateException("boom");
         });
-    Jdbc.builder(app, new FakeDataSource())
-        .maxConnections(1)
-        .wait(Duration.ZERO)
-        .build()
-        .register();
+    Jdbc.builder(app, RealPool.create(2)).maxConnections(1).wait(Duration.ZERO).build().register();
 
     try (var client = TestClient.startMappingFailures(app)) {
       assertThat(client.get("/bad").status()).isEqualTo(400);
@@ -230,97 +227,145 @@ class JdbcTest {
   }
 
   @Test
-  void wrapperCountsCheckoutsReleasesAndContentionWithOneBoundedTag() throws Exception {
-    var source = new FakeDataSource();
+  void wrapperExecutesRealSqlAndCountsEachFirstCloseOnce() throws Exception {
+    var pool = RealPool.create(3);
+    RealPool.createOrders(pool);
     var metrics = new RecordingMetrics();
     var options =
         new JdbcOptions(
             "orders", 4, Duration.ZERO, "SELECT 1", Duration.ofSeconds(1), Map.of(), true);
     var clock = new AtomicLong();
-    var wrapper = new JdbcDataSource(source, options, metrics, clock::getAndIncrement);
+    var wrapper = new JdbcDataSource(pool, options, metrics, clock::getAndIncrement);
 
-    Connection first = wrapper.getConnection("user", "secret");
+    Connection first = wrapper.getConnection();
     Connection second = wrapper.getConnection();
+    try (PreparedStatement insert =
+        first.prepareStatement("INSERT INTO orders (id, note) VALUES (?, ?)")) {
+      insert.setLong(1, 7L);
+      insert.setString(2, "real sql");
+      assertThat(insert.executeUpdate()).isEqualTo(1);
+    }
+    assertThat(RealPool.countOrders(pool)).isEqualTo(1);
     assertThat(metrics.count(JdbcMetrics.CONNECTIONS_ACQUIRED, "name", "orders")).isEqualTo(2);
     assertThat(metrics.count(JdbcMetrics.CONNECTIONS_WAITED, "name", "orders")).isEqualTo(1);
     assertThat(metrics.count(JdbcMetrics.CONNECTIONS_RELEASED, "name", "orders")).isZero();
+    assertThat(second.isClosed()).isFalse();
 
     first.close();
     first.close();
     second.close();
+    assertThat(first.isClosed()).isTrue();
+    assertThat(second.isClosed()).isTrue();
     assertThat(metrics.count(JdbcMetrics.CONNECTIONS_RELEASED, "name", "orders")).isEqualTo(2);
-    assertThat(source.closed.get()).isEqualTo(2);
     assertThat(metrics.count(JdbcMetrics.CONNECTIONS_WAIT, "name", "orders")).isPositive();
+    assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
     assertThat(wrapper.isWrapperFor(DataSource.class)).isTrue();
     assertThat(wrapper.unwrap(DataSource.class)).isSameAs(wrapper);
-    assertThat(source.getLoginTimeout()).isEqualTo(3);
+    assertThat(wrapper.getLoginTimeout()).isEqualTo(pool.getLoginTimeout());
+    pool.close();
   }
 
   @Test
-  void healthCheckReportsUpAndDownWithoutExposingSqlOrCredentials() {
+  void healthCheckUsesTheRealDriverAndHidesSqlFromItsReport() throws Exception {
+    var pool = RealPool.create(2);
     var app = Axiom.create();
-    var source = new FakeDataSource();
-    var jdbc = Jdbc.builder(app, source).build();
+    var jdbc = Jdbc.builder(app, pool).build();
     var health = Health.builder(app).readiness("database", jdbc.healthCheck()).build();
     app.start();
     try {
       assertThat(health.readiness().status()).isEqualTo(Health.Status.UP);
       assertThat(health.readiness().checks()).containsEntry("database", Health.Status.UP);
-      assertThat(source.queryTimeout.get()).isEqualTo(1);
-
-      source.up.set(false);
-      assertThat(health.readiness().status()).isEqualTo(Health.Status.DOWN);
-
-      source.failQuery.set(true);
-      var failed = health.readiness();
-      assertThat(failed.status()).isEqualTo(Health.Status.DOWN);
-      assertThat(failed.toJson()).doesNotContain("SELECT", "secret_table", "password", "hunter2");
     } finally {
       app.close();
     }
+
+    var failing = RealPool.create(2);
+    var failingApp = Axiom.create();
+    var failingJdbc =
+        Jdbc.builder(failingApp, failing)
+            .probeQuery("SELECT secret_column FROM secret_table")
+            .build();
+    var failingHealth =
+        Health.builder(failingApp).readiness("database", failingJdbc.healthCheck()).build();
+    failingApp.start();
+    try {
+      var failingReport = failingHealth.readiness();
+      assertThat(failingReport.status()).isEqualTo(Health.Status.DOWN);
+      assertThat(failingReport.toJson())
+          .doesNotContain("secret_column", "secret_table", "password", "SELECT");
+    } finally {
+      failingApp.close();
+    }
+    pool.close();
+    failing.close();
   }
 
   @Test
-  void connectionCleanupIsOptInAndNeverClosesTheApplicationSource() throws Exception {
+  void connectionCleanupIsOptInAndNeverClosesTheApplicationPool() throws Exception {
     var app = Axiom.create();
-    var source = new FakeDataSource();
-    var jdbc = Jdbc.builder(app, source).build();
+    var pool = RealPool.create(2);
+    var jdbc = Jdbc.builder(app, pool).build();
     app.start();
     Connection leftOpen = jdbc.dataSource().getConnection();
     app.close();
-    assertThat(source.closed.get()).isZero();
     assertThat(leftOpen.isClosed()).isFalse();
+    assertThat(pool.isRunning()).isTrue();
+    assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+    leftOpen.close();
+    pool.close();
 
     var ownedApp = Axiom.create();
-    var ownedSource = new FakeDataSource();
-    var owned = Jdbc.builder(ownedApp, ownedSource).closeConnectionsOnShutdown().build();
+    var ownedPool = RealPool.create(2);
+    var owned = Jdbc.builder(ownedApp, ownedPool).closeConnectionsOnShutdown().build();
     ownedApp.start();
     Connection tracked = owned.dataSource().getConnection();
     ownedApp.close();
-    assertThat(ownedSource.closed.get()).isEqualTo(1);
     assertThat(tracked.isClosed()).isTrue();
+    assertThat(ownedPool.isRunning()).isTrue();
+    assertThat(ownedPool.getHikariPoolMXBean().getActiveConnections()).isZero();
     owned.close();
-    assertThat(ownedSource.closed.get()).isEqualTo(1);
+    assertThat(ownedPool.getHikariPoolMXBean().getActiveConnections()).isZero();
+    ownedPool.close();
   }
 
   @Test
   void boundsAreValidatedWhenBuilt() {
     var app = Axiom.create();
-    var source = new FakeDataSource();
+    var pool = RealPool.create(1);
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> Jdbc.builder(app, source).name("Bad Name").build());
+        .isThrownBy(() -> Jdbc.builder(app, pool).name("Bad Name").build());
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> Jdbc.builder(app, source).maxConnections(0).build());
+        .isThrownBy(() -> Jdbc.builder(app, pool).maxConnections(0).build());
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> Jdbc.builder(app, source).wait(Duration.ofMinutes(1)).build());
+        .isThrownBy(() -> Jdbc.builder(app, pool).wait(Duration.ofMinutes(1)).build());
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> Jdbc.builder(app, source).probeQuery("SELECT 1; DROP TABLE t").build());
+        .isThrownBy(() -> Jdbc.builder(app, pool).probeQuery("SELECT 1; DROP TABLE t").build());
     assertThatIllegalArgumentException()
         .isThrownBy(() ->
-            Jdbc.builder(app, source)
+            Jdbc.builder(app, pool)
                 .maxConnections(2)
                 .routeLimit(new Route("GET", "/x"), 3)
                 .build());
     app.close();
+    pool.close();
+  }
+
+  @Test
+  void checkedOutConnectionIsReturnedToThePoolOnClose() throws SQLException {
+    var pool = RealPool.create(1);
+    var app = Axiom.create();
+    var jdbc = Jdbc.builder(app, pool).build();
+    try (Connection connection = jdbc.dataSource().getConnection();
+        Statement statement = connection.createStatement()) {
+      assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+      try (var result = statement.executeQuery("SELECT 1")) {
+        assertThat(result.next()).isTrue();
+        assertThat(result.getInt(1)).isEqualTo(1);
+      }
+    }
+    assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+    assertThat(pool.getHikariPoolMXBean().getIdleConnections()).isEqualTo(1);
+    app.close();
+    pool.close();
   }
 }
