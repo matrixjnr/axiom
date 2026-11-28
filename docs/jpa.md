@@ -141,6 +141,16 @@ of the JTA transaction decides the outcome. The EntityManager is still closed wh
 The callback runs on the request thread and must be thread-safe and free of JTA types in its own
 Axiom-facing signature.
 
+The `ProductionServerExample` combined route passes `jta::active` to this builder and uses a `JTA`
+persistence unit configured with `hibernate.transaction.jta.platform` set to
+`org.hibernate.engine.transaction.jta.platform.internal.JBossStandAloneJtaPlatform` and
+`hibernate.transaction.coordinator_class` set to `jta`. Its factory is created over a real H2 XA
+DataSource supplied as the `jakarta.persistence.jtaDataSource` property object, so the joined
+EntityManager enlists that XA resource in Narayana's transaction. A successful request commits its
+order through the coordinator; the conflicting request's order is rolled back with the 409 response.
+The verified provider versions are unchanged: Hibernate ORM 7.4.16.Final, H2 2.3.232 and Narayana
+7.3.4.Final.
+
 ## Limits
 
 This is a transaction-boundary adapter, not an ORM, a connection pool or a JTA implementation. It
