@@ -17,7 +17,10 @@ controlled conditions.
 
 The [server benchmark protocol](server-benchmark-protocol.md) defines the external
 HTTP comparison: equivalent work, correctness gates, balanced trial order,
-resource accounting and retained evidence.
+resource accounting and retained evidence. The [server benchmark report](reports/server-benchmark-report.md)
+documents the reproducible harness in `benchmarks/server`, its pinned workload and the retained
+evidence. It publishes no performance numbers: output from this shared host is an evidence-format
+check, not a capacity result.
 
 ## What is measured
 

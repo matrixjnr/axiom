@@ -115,7 +115,13 @@ revision and variability; a harness smoke run establishes only that it executes.
 
 ## Current status
 
-The controlled external runner, equivalent framework adapters and measured report
-remain pending in [the external benchmark evidence issue](https://github.com/matrixjnr/axiom/issues/188)
-under the benchmark gate. This document defines their acceptance criteria. It
-contains no Axiom throughput, capacity or cross-framework ranking.
+A reproducible runner now exists in [`benchmarks/server`](../benchmarks/server/README.md), with
+its pinned workload, commands, evidence layout and retention rules in the
+[server benchmark report](reports/server-benchmark-report.md). `check` compiles and tests the
+harness; `serverBenchmarkSmoke` and `serverBenchmark` run only when invoked explicitly. The
+retained smoke output under [`reports/server-benchmark`](../reports/server-benchmark/README.md)
+is a labeled evidence-format check from a shared host. A controlled run requires dedicated
+hardware with separated server and generator resources, because numbers from shared hardware are
+not performance claims. Equivalent external framework adapters remain out of scope here and are
+not compared; this document and the report contain no Axiom throughput, capacity or
+cross-framework ranking.
