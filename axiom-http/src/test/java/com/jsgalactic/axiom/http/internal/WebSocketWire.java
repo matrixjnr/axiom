@@ -98,6 +98,11 @@ final class WebSocketWire implements AutoCloseable {
     out.flush();
   }
 
+  /** Sets the socket read timeout, used by tests that wait for a bounded silence. */
+  void timeout(int millis) throws IOException {
+    socket.setSoTimeout(millis);
+  }
+
   /** Reads one server frame. */
   Frame read() throws IOException {
     int first = in.read();
