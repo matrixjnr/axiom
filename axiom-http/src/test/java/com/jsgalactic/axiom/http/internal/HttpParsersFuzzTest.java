@@ -9,16 +9,16 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.DecoderException;
-import io.netty.handler.codec.http.LastHttpContent;
-import io.netty.util.ReferenceCounted;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Fuzzes the HTTP/1 request decoder and the absolute-form request-target conversion. The decoder
- * must never throw past the connection's exception handler and must release every decoded buffer;
- * {@code originForm} may only reject a target with {@link IllegalArgumentException}. Regression
- * mode replays the committed seed corpus; fuzzing mode uses a fixed seed and bounded runs.
+ * must never throw past the connection's exception handler; {@code originForm} may only reject a
+ * target with {@link IllegalArgumentException}. The harness lets {@code EmbeddedChannel} release
+ * the input and its decoded slices, because those slices share the parent buffer's refcount.
+ * Regression mode replays the committed seed corpus; fuzzing mode uses a fixed seed and bounded
+ * runs.
  */
 class HttpParsersFuzzTest {
   @FuzzTest(maxDuration = "30s")
@@ -48,23 +48,19 @@ class HttpParsersFuzzTest {
                 caught.set(cause);
               }
             });
+    var input = Unpooled.wrappedBuffer(wire);
     try {
-      channel.writeInbound(Unpooled.wrappedBuffer(wire));
+      channel.writeInbound(input);
       Throwable failure = caught.get();
       if (failure != null && !(failure instanceof DecoderException)) {
         throw new AssertionError("The request decoder reported an unexpected failure", failure);
       }
-      Object message;
-      while ((message = channel.readInbound()) != null) {
-        // Messages that are not reference counted hold no buffer. The empty last-content singleton
-        // is intentionally unreleasable; any other still-retained message is a leak.
-        if (message instanceof ReferenceCounted counted
-            && message != LastHttpContent.EMPTY_LAST_CONTENT
-            && !counted.release()) {
-          throw new AssertionError("A decoded buffer was not released");
-        }
+      while (channel.readInbound() != null) {
+        // EmbeddedChannel owns these messages. Releasing them here would be wrong: decoded content
+        // is a slice that shares the parent buffer's refcount, so one release need not deallocate.
       }
     } finally {
+      // EmbeddedChannel owns the input and every decoded message, including the shared slices.
       channel.finishAndReleaseAll();
     }
   }

@@ -210,7 +210,7 @@ in regression mode:
 | Module | Target | Safety invariant |
 | --- | --- | --- |
 | `axiom-core` | `com.jsgalactic.axiom.http.RequestFuzzTest.fuzzRawPaths` | A fuzzed method, path, query and request target either builds a request (and its `path()`, `query(name)` and route-template accessors work) or throws `IllegalArgumentException`/`InvalidRequestPathException`, never another exception. |
-| `axiom-http` | `com.jsgalactic.axiom.http.internal.HttpParsersFuzzTest.fuzzHttpParsers` | Fuzzed bytes drive `RequestDecoder` through an `EmbeddedChannel`: no failure escapes the connection's exception boundary, every decoded buffer is released, and `RequestTargets.originForm` returns a target or throws only `IllegalArgumentException`. |
+| `axiom-http` | `com.jsgalactic.axiom.http.internal.HttpParsersFuzzTest.fuzzHttpParsers` | Fuzzed bytes drive `RequestDecoder` through an `EmbeddedChannel`: no failure escapes the connection's exception boundary, the channel releases the input and its decoded slices, and `RequestTargets.originForm` returns a target or throws only `IllegalArgumentException`. |
 | `axiom-json` | `com.jsgalactic.axiom.json.internal.JacksonBodyCodecFuzzTest.fuzzJsonDecode` | `decode(bytes, Map.class)` and `decode(bytes, Item.class)` return a bounded value or throw `DecodeException`; no Jackson or I/O failure leaks, and an 8 KiB input cap bounds allocations even near the codec's limits. |
 | `axiom-security-jwt` | `com.jsgalactic.axiom.security.jwt.JwtFuzzTest.fuzzJwtParsers` | `Json.parseObject` throws only `IllegalArgumentException` for malformed JOSE JSON; `JwtAuthenticator.authenticate` answers with empty credentials or a 401 `invalid_token`, never another exception, and no token text appears in exception messages. |
 
