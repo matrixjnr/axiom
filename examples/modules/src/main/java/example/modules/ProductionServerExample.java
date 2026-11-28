@@ -6,6 +6,7 @@ import com.jsgalactic.axiom.jdbc.Jdbc;
 import com.jsgalactic.axiom.jpa.Jpa;
 import com.jsgalactic.axiom.jta.Jta;
 import com.zaxxer.hikari.HikariDataSource;
+import example.modules.Providers.JtaPersistence;
 import example.modules.persistence.Order;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -18,11 +19,13 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.XADataSource;
 
 /**
  * A local, production-style server: a real HTTP listener, a HikariCP/H2 DataSource behind the JDBC
- * gate, a real Hibernate persistence unit behind the JPA boundary and Narayana behind the JTA
- * boundary. The {@code /combined} route passes through all three boundaries in one request.
+ * gate, a JTA Hibernate persistence unit over an H2 XA DataSource behind the JPA boundary and
+ * Narayana behind the JTA boundary. The {@code /combined} route passes through all three boundaries
+ * in one request and enlists its JPA write as an XA participant of Narayana's transaction.
  */
 public final class ProductionServerExample {
   private ProductionServerExample() {}
@@ -39,31 +42,46 @@ public final class ProductionServerExample {
         Jdbc.builder(app, stack.pool()).maxConnections(2).wait(Duration.ofSeconds(1)).build();
     jdbc.register();
     var jta = Jta.builder(stack.manager()).timeout(Duration.ofSeconds(5)).build();
-    var jpa = Jpa.builder().entityManagerFactory(stack.factory()).build();
+    var jpa = Jpa.builder().entityManagerFactory(stack.factory()).jta(jta::active).build();
     app.use(jta.transaction());
     app.use(jpa.transaction());
-    var ids = new AtomicInteger();
+    var orderIds = new AtomicInteger();
+    var eventIds = new AtomicInteger();
     app.get(
         "/combined",
         ctx -> {
           stack.manager().getTransaction().registerSynchronization(recordOutcome(stack));
           EntityManager manager = jpa.entityManager(ctx);
-          long id = ids.incrementAndGet();
-          manager.persist(new Order(id, "combined"));
+          manager.persist(new Order((long) orderIds.incrementAndGet(), "combined"));
+          long events;
           try (Connection connection = jdbc.dataSource().getConnection();
-              PreparedStatement insert =
-                  connection.prepareStatement("INSERT INTO jdbc_events (id, note) VALUES (?, ?)")) {
-            insert.setLong(1, id);
-            insert.setString(2, "combined");
-            insert.executeUpdate();
+              PreparedStatement query =
+                  connection.prepareStatement("SELECT COUNT(*) FROM jdbc_events");
+              var result = query.executeQuery()) {
+            result.next();
+            events = result.getLong(1);
           }
-          return ctx.text("combined");
+          return ctx.text("combined " + events);
         });
     app.get(
         "/conflict",
         ctx -> {
           stack.manager().getTransaction().registerSynchronization(recordOutcome(stack));
+          EntityManager manager = jpa.entityManager(ctx);
+          manager.persist(new Order((long) orderIds.incrementAndGet(), "conflict"));
           return ctx.status(409).text("conflict");
+        });
+    app.get(
+        "/jdbc",
+        ctx -> {
+          try (Connection connection = jdbc.dataSource().getConnection();
+              PreparedStatement insert =
+                  connection.prepareStatement("INSERT INTO jdbc_events (id, note) VALUES (?, ?)")) {
+            insert.setLong(1, eventIds.incrementAndGet());
+            insert.setString(2, "jdbc");
+            insert.executeUpdate();
+          }
+          return ctx.text("jdbc");
         });
     return app;
   }
@@ -104,7 +122,7 @@ public final class ProductionServerExample {
   /** The application-owned providers and the transaction outcomes observed by the live server. */
   public record Stack(
       HikariDataSource pool,
-      EntityManagerFactory factory,
+      JtaPersistence persistence,
       TransactionManager manager,
       Path store,
       AtomicInteger commits,
@@ -112,26 +130,39 @@ public final class ProductionServerExample {
       implements AutoCloseable {
 
     /**
-     * Creates a private H2 database, Hikari pool, Hibernate factory and Narayana coordinator.
+     * Creates private H2 databases, a Hikari pool, a JTA Hibernate factory and a Narayana
+     * coordinator. Narayana is booted first so the JTA platform can locate it when Hibernate
+     * starts.
      *
      * @return the providers, owned by the caller
      * @throws Exception if a provider cannot be created
      */
     public static Stack create() throws Exception {
       var store = Providers.objectStore();
+      var manager = Providers.jta(store);
       return new Stack(
           Providers.jdbc("production-example"),
-          Providers.persistence("production-example"),
-          Providers.jta(store),
+          Providers.jtaPersistence("production-example-jta"),
+          manager,
           store,
           new AtomicInteger(),
           new AtomicInteger());
     }
 
+    /** Returns the application-owned JTA factory. */
+    public EntityManagerFactory factory() {
+      return persistence.factory();
+    }
+
+    /** Returns the H2 XA DataSource enlisted by that factory. */
+    public XADataSource xaDataSource() {
+      return persistence.dataSource();
+    }
+
     @Override
     public void close() {
       Providers.shutdownJta();
-      factory.close();
+      persistence.close();
       pool.close();
       try {
         Providers.delete(store);

@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import javax.sql.XADataSource;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,7 @@ class ProductionServerExampleTest {
   }
 
   @Test
-  void combinedRouteUsesJdbcJpaAndJtaAndLeavesRealCommittedState() throws Exception {
+  void combinedRouteEnlistsHibernateInNarayanaAndLeavesRealCommittedState() throws Exception {
     var stack = ProductionServerExample.Stack.create();
     var app = ProductionServerExample.create(stack);
     try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
@@ -35,6 +36,7 @@ class ProductionServerExampleTest {
         int port = server.localAddress().getPort();
         assertThat(get(client, port, "/combined").statusCode()).isEqualTo(200);
         assertThat(get(client, port, "/conflict").statusCode()).isEqualTo(409);
+        assertThat(get(client, port, "/jdbc").statusCode()).isEqualTo(200);
       } finally {
         server.close();
         server.termination().toCompletableFuture().get(10, TimeUnit.SECONDS);
@@ -43,12 +45,17 @@ class ProductionServerExampleTest {
       app.close();
     }
 
+    assertThat(stack.xaDataSource()).isInstanceOf(XADataSource.class);
     assertThat(stack.commits().get()).isEqualTo(1);
     assertThat(stack.rollbacks().get()).isEqualTo(1);
+    // Fresh reads prove Narayana committed the XA write and rolled back the conflicting one.
     assertThat(Providers.orders(stack.factory())).isEqualTo(1);
+    assertThat(Providers.hasOrder(stack.factory(), 1)).isTrue();
+    assertThat(Providers.hasOrder(stack.factory(), 2)).isFalse();
     assertThat(Providers.jdbcEvents(stack.pool())).isEqualTo(1);
     assertThat(stack.manager().getStatus()).isEqualTo(Status.STATUS_NO_TRANSACTION);
     assertThat(stack.pool().isRunning()).isTrue();
+    assertThat(stack.factory().isOpen()).isTrue();
     stack.close();
     assertThat(stack.pool().isRunning()).isFalse();
     assertThat(stack.factory().isOpen()).isFalse();
