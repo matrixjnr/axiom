@@ -27,6 +27,10 @@ public interface com.jsgalactic.axiom.application.Application extends com.jsgala
     descriptor: (Ljava/lang/System$Logger;Ljava/lang/System$Logger$Level;)Lcom/jsgalactic/axiom/application/Application;
   public abstract com.jsgalactic.axiom.application.Application group(java.lang.String, java.util.function.Consumer<com.jsgalactic.axiom.routing.RouteGroup>);
     descriptor: (Ljava/lang/String;Ljava/util/function/Consumer;)Lcom/jsgalactic/axiom/application/Application;
+  public abstract com.jsgalactic.axiom.application.Application management(com.jsgalactic.axiom.application.ManagementOptions);
+    descriptor: (Lcom/jsgalactic/axiom/application/ManagementOptions;)Lcom/jsgalactic/axiom/application/Application;
+  public abstract com.jsgalactic.axiom.application.Application managementHealth(com.jsgalactic.axiom.observability.Health);
+    descriptor: (Lcom/jsgalactic/axiom/observability/Health;)Lcom/jsgalactic/axiom/application/Application;
   public abstract com.jsgalactic.axiom.application.Application maxRequestBody(int);
     descriptor: (I)Lcom/jsgalactic/axiom/application/Application;
   public abstract com.jsgalactic.axiom.application.Application methodNotAllowed(com.jsgalactic.axiom.context.Handler);
@@ -85,6 +89,10 @@ public interface com.jsgalactic.axiom.application.Application extends com.jsgala
     descriptor: ()Ljava/time/Duration;
   public abstract java.util.List<com.jsgalactic.axiom.routing.Route> routes();
     descriptor: ()Ljava/util/List;
+  public abstract java.util.Optional<com.jsgalactic.axiom.application.ManagementOptions> management();
+    descriptor: ()Ljava/util/Optional;
+  public abstract java.util.Optional<com.jsgalactic.axiom.lifecycle.Server> managementServer();
+    descriptor: ()Ljava/util/Optional;
   public abstract java.util.Optional<com.jsgalactic.axiom.routing.Route> resolve(com.jsgalactic.axiom.http.Request);
     descriptor: (Lcom/jsgalactic/axiom/http/Request;)Ljava/util/Optional;
   public abstract java.util.Optional<com.jsgalactic.axiom.routing.RouteDoc> doc(com.jsgalactic.axiom.routing.Route);
@@ -118,6 +126,56 @@ public static final class com.jsgalactic.axiom.application.Application$State ext
     descriptor: Lcom/jsgalactic/axiom/application/Application$State;
   public static final com.jsgalactic.axiom.application.Application$State RUNNING;
     descriptor: Lcom/jsgalactic/axiom/application/Application$State;
+}
+
+public final class com.jsgalactic.axiom.application.ManagementOptions {
+  public boolean allowWildcardBind();
+    descriptor: ()Z
+  public boolean tls();
+    descriptor: ()Z
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder toBuilder();
+    descriptor: ()Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public int maxRequestBody();
+    descriptor: ()I
+  public int maxResponseBytes();
+    descriptor: ()I
+  public int port();
+    descriptor: ()I
+  public java.lang.String host();
+    descriptor: ()Ljava/lang/String;
+  public java.lang.String toString();
+    descriptor: ()Ljava/lang/String;
+  public static com.jsgalactic.axiom.application.ManagementOptions of(int);
+    descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions;
+  public static com.jsgalactic.axiom.application.ManagementOptions$Builder builder();
+    descriptor: ()Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public static final int MAX_BODY_BYTES = 65536;
+    descriptor: I
+  public static final int MAX_HEALTH = 8;
+    descriptor: I
+  public static final int MAX_RESPONSE_BYTES = 65536;
+    descriptor: I
+  public static final java.lang.String DEFAULT_HOST = "127.0.0.1";
+    descriptor: Ljava/lang/String;
+  public static final java.lang.String METRICS_PATH = "/metrics";
+    descriptor: Ljava/lang/String;
+}
+
+public static final class com.jsgalactic.axiom.application.ManagementOptions$Builder {
+  public com.jsgalactic.axiom.application.ManagementOptions build();
+    descriptor: ()Lcom/jsgalactic/axiom/application/ManagementOptions;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder allowWildcardBind(boolean);
+    descriptor: (Z)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder host(java.lang.String);
+    descriptor: (Ljava/lang/String;)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder maxRequestBody(int);
+    descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder maxResponseBytes(int);
+    descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder port(int);
+    descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder tls(boolean);
+    descriptor: (Z)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
 }
 
 public interface com.jsgalactic.axiom.application.spi.ApplicationProvider {
@@ -1488,6 +1546,8 @@ public interface com.jsgalactic.axiom.observability.Metrics {
     descriptor: (Ljava/lang/String;[Ljava/lang/String;)Lcom/jsgalactic/axiom/observability/Metrics$Gauge;
   public abstract com.jsgalactic.axiom.observability.Metrics$Timer timer(java.lang.String, java.lang.String...);
     descriptor: (Ljava/lang/String;[Ljava/lang/String;)Lcom/jsgalactic/axiom/observability/Metrics$Timer;
+  public default java.util.Optional<java.lang.String> prometheusText();
+    descriptor: ()Ljava/util/Optional;
   public static final com.jsgalactic.axiom.observability.Metrics NOOP;
     descriptor: Lcom/jsgalactic/axiom/observability/Metrics;
 }

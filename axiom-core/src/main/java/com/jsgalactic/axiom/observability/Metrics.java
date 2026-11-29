@@ -1,5 +1,7 @@
 package com.jsgalactic.axiom.observability;
 
+import java.util.Optional;
+
 /**
  * Receives the counters, gauges and timers the runtime records. The default is {@link #NOOP}, which
  * records nothing and allocates nothing; a real implementation is installed with {@code
@@ -62,6 +64,20 @@ public interface Metrics {
    *     earlier use
    */
   Timer timer(String name, String... tags);
+
+  /**
+   * Optional Prometheus text exposition (format 0.0.4) of this implementation's series. The
+   * management listener's {@code /metrics} endpoint calls this on every scrape; the runtime caps
+   * the returned text at the configured response limit. The default is empty: an implementation
+   * that does not expose text serves an empty scrape. {@code MetricsRegistry} in {@code
+   * axiom-metrics} overrides this with {@code PrometheusText.render(this)}; no rendering code or
+   * third-party type enters core.
+   *
+   * @return exposition text, or empty when this implementation has no text form
+   */
+  default Optional<String> prometheusText() {
+    return Optional.empty();
+  }
 
   /** A monotonically increasing count. */
   interface Counter {

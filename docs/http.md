@@ -77,6 +77,42 @@ A failed bind releases its resources before reporting `IOException`. The
 application remains running, so binding another address is safe. Missing or
 multiple transport providers fail before startup. Closed applications cannot bind.
 
+## Management listener
+
+Diagnostics can be moved off the application port. This is opt-in and off by default:
+an application that never calls `Application.management(ManagementOptions)` binds a
+single listener. When configured, the first `listen` call also binds a second,
+application-owned listener for health probes and a metrics scrape:
+
+```java
+var app = Axiom.create()
+        .management(ManagementOptions.builder().host("127.0.0.1").port(9090).build());
+var health = Health.builder(app).readiness("database", () -> pool.isValid(1)).build();
+var api = app.listen(new InetSocketAddress("0.0.0.0", 8080));
+var management = app.managementServer().orElseThrow();
+```
+
+The management port serves only `/health/startup`, `/health/live` (and
+`/health/liveness`), `/health/ready` (and `/health/readiness`) and `/metrics`. Health
+probes come from `Health` instances built for the application; `/metrics` calls
+`Metrics.prometheusText()`. No application route, global middleware, authentication
+middleware or user handler is registered there, and the answers are small and opaque.
+Binding is loopback by default: a wildcard address is refused unless
+`allowWildcardBind(true)` is set, and a non-private address is logged as a warning.
+Because there is no authentication on this port, keep it on a loopback or private
+network; `tls(true)` reuses the first application listener's TLS material and requires
+that listener to have TLS configured. Request bodies and response text are bounded
+(64 KiB by default), and the listener uses fixed, small transport limits. See
+[observability](observability.md#management-listener) for the probe and scrape contract.
+
+The management listener follows the application's lifecycle, not the application
+listener's: closing the listener returned by `listen` leaves it serving, and closing
+the application closes both. `managementServer()` exposes its bound address, which is
+needed when the configured port is zero. If the management bind fails, the application
+listener bound by the same `listen` call is closed too, so no socket or thread is left
+behind; a later `listen` call can retry. `TestClient` has no management port because it
+opens no socket; use a real-socket test for this listener.
+
 ## Wire behavior
 
 The listener accepts HTTP/1.1 origin-form requests with exactly one valid Host,

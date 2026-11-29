@@ -154,6 +154,11 @@ public final class MetricsRegistry implements Metrics {
     return lookup(Kind.TIMER, name, tags) instanceof Timer timer ? timer : Metrics.NOOP.timer(name);
   }
 
+  @Override
+  public Optional<String> prometheusText() {
+    return Optional.of(PrometheusText.render(this));
+  }
+
   /**
    * Reads a counter.
    *

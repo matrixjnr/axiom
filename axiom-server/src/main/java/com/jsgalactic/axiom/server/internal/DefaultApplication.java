@@ -2,7 +2,9 @@ package com.jsgalactic.axiom.server.internal;
 
 import static java.lang.Runtime.getRuntime;
 
+import com.jsgalactic.axiom.Axiom;
 import com.jsgalactic.axiom.application.Application;
+import com.jsgalactic.axiom.application.ManagementOptions;
 import com.jsgalactic.axiom.context.ErrorHandler;
 import com.jsgalactic.axiom.context.Handler;
 import com.jsgalactic.axiom.context.Middleware;
@@ -19,6 +21,7 @@ import com.jsgalactic.axiom.http.Response;
 import com.jsgalactic.axiom.http.spi.HttpTransportProvider;
 import com.jsgalactic.axiom.lifecycle.ListenerOptions;
 import com.jsgalactic.axiom.lifecycle.Server;
+import com.jsgalactic.axiom.observability.Health;
 import com.jsgalactic.axiom.observability.Metrics;
 import com.jsgalactic.axiom.observability.TraceContext;
 import com.jsgalactic.axiom.routing.Route;
@@ -116,6 +119,21 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
   private int openGroups;
 
   private final List<Server> listeners = new ArrayList<>();
+  private volatile ManagementOptions management;
+  private volatile Server managementServer;
+
+  /** Guards management startup; binding may block and never holds the lifecycle lock. */
+  private final Object managementLock = new Object();
+
+  /** True once this application has bound (or is binding) its management listener. */
+  private boolean managementStarted;
+
+  /** Health probes for the management listener; guarded by this. */
+  private final List<Health> managementHealth = new ArrayList<>();
+
+  /** Immutable view of the probes above, read by management handlers without a lock. */
+  private volatile List<Health> healthSnapshot = List.of();
+
   private volatile ExecutionBudget executionBudget = ExecutionBudget.defaults();
   private volatile StreamPolicy streamPolicy = DEFAULT_STREAM_POLICY;
   private volatile Metrics metrics = Metrics.NOOP;
@@ -200,6 +218,10 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
               + " allowed only on a loopback address, not "
               + address);
     }
+    // Resolve and validate the management address before binding anything, so a bad bind leaves
+    // neither a socket nor a listener behind.
+    var configured = management;
+    var managementAddress = configured == null ? null : managementAddress(configured);
     // Provider discovery and binding can block; neither runs under the lifecycle lock.
     var providers = ServiceLoader.load(HttpTransportProvider.class).iterator();
     if (!providers.hasNext()) {
@@ -210,7 +232,204 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
       throw new IllegalStateException("Multiple HTTP transport providers");
     }
     start();
-    return adopt(provider.bind(this, address, options), options);
+    var server = provider.bind(this, address, options);
+    Server managementServerBound = null;
+    Application managementApp = null;
+    ListenerOptions managementOptions = null;
+    try {
+      if (managementAddress != null) {
+        synchronized (managementLock) {
+          if (!managementStarted) {
+            managementOptions = managementListenerOptions(configured, options);
+            managementApp = createManagementApplication(configured);
+            managementServerBound =
+                provider.bind(managementApp, managementAddress, managementOptions);
+            managementStarted = true;
+          }
+        }
+      }
+    } catch (IOException | RuntimeException failure) {
+      server.close();
+      if (managementServerBound != null) {
+        managementServerBound.close();
+      }
+      if (managementApp != null) {
+        managementApp.close();
+      }
+      throw failure;
+    }
+    try {
+      adopt(server, options);
+      if (managementServerBound != null) {
+        adopt(managementServerBound, managementOptions);
+        synchronized (managementLock) {
+          managementServer = managementServerBound;
+        }
+      }
+    } catch (RuntimeException failure) {
+      // A concurrent close may have refused ownership; neither listener may be left unowned.
+      if (managementServerBound != null) {
+        managementServerBound.close();
+      }
+      if (managementApp != null) {
+        managementApp.close();
+      }
+      throw failure;
+    }
+    return server;
+  }
+
+  /** Resolves the configured management address, refusing a wildcard unless allowed. */
+  private static InetSocketAddress managementAddress(ManagementOptions options) {
+    InetSocketAddress address;
+    try {
+      address = new InetSocketAddress(options.host(), options.port());
+    } catch (IllegalArgumentException badHost) {
+      throw new IllegalArgumentException("Invalid management host: " + options.host(), badHost);
+    }
+    if (address.isUnresolved()) {
+      throw new IllegalArgumentException("Cannot resolve management host: " + options.host());
+    }
+    var inet = address.getAddress();
+    if (inet.isAnyLocalAddress() && !options.allowWildcardBind()) {
+      throw new IllegalArgumentException(
+          "A wildcard management bind exposes diagnostics on every interface; "
+              + "use a loopback or private address, or set allowWildcardBind(true) explicitly");
+    }
+    if (!inet.isLoopbackAddress()
+        && !inet.isSiteLocalAddress()
+        && !inet.isLinkLocalAddress()
+        && !options.allowWildcardBind()) {
+      LOG.log(
+          System.Logger.Level.WARNING,
+          "The management listener binds a non-private address {0}; "
+              + "restrict it to a trusted network",
+          address);
+    }
+    return address;
+  }
+
+  /** Bounded transport limits of the management listener; application routes never reach it. */
+  private static ListenerOptions managementListenerOptions(
+      ManagementOptions management, ListenerOptions applicationOptions) {
+    var builder =
+        ListenerOptions.builder()
+            .name("management")
+            .ioThreads(2)
+            .maxConnections(32)
+            .maxLingeringConnections(0)
+            .maxPipelinedRequests(2)
+            .maxInFlightBodyBytes(Math.max(1, management.maxRequestBody()))
+            .maxRequestLine(1024)
+            .maxHeaderBytes(4096)
+            .maxDiscardedInput(64 * 1024)
+            .shutdownGrace(Duration.ofSeconds(2));
+    if (management.tls()) {
+      var tls =
+          applicationOptions
+              .tls()
+              .orElseThrow(() ->
+                  new IllegalStateException(
+                      "Management TLS reuses the first application listener's TLS material,"
+                          + " but that listener serves plain HTTP"));
+      builder.tls(tls);
+    }
+    return builder.build();
+  }
+
+  /**
+   * Builds a separate application holding only framework-owned diagnostic routes. It shares the
+   * application's deadline, admission and metrics, and is closed with it.
+   */
+  private Application createManagementApplication(ManagementOptions options) {
+    var app = Axiom.create();
+    app.maxRequestBody(options.maxRequestBody())
+        .requestTimeout(requestTimeout)
+        .admissionPolicy(admissionPolicy())
+        .streamPolicy(streamPolicy())
+        .metrics(metrics);
+    if (!healthSnapshot.isEmpty()) {
+      app.get(Health.STARTUP_PATH, context -> managementProbe(Health.STARTUP_PATH));
+      app.get(Health.LIVE_PATH, context -> managementProbe(Health.LIVE_PATH));
+      app.get("/health/liveness", context -> managementProbe(Health.LIVE_PATH));
+      app.get(Health.READY_PATH, context -> managementProbe(Health.READY_PATH));
+      app.get("/health/readiness", context -> managementProbe(Health.READY_PATH));
+    }
+    app.get(ManagementOptions.METRICS_PATH, context -> managementMetrics(options));
+    try {
+      onClose(app::close);
+    } catch (IllegalStateException closed) {
+      app.close();
+      throw closed;
+    }
+    app.start();
+    return app;
+  }
+
+  /** Aggregates the registered probes into one small, opaque answer. */
+  private Response managementProbe(String path) {
+    boolean up = true;
+    for (var health : healthSnapshot) {
+      var report =
+          switch (path) {
+            case Health.STARTUP_PATH -> health.startup();
+            case Health.LIVE_PATH -> health.liveness();
+            default -> health.readiness();
+          };
+      up &= report.status() == Health.Status.UP;
+    }
+    var status = up ? "UP" : "DOWN";
+    return Response.of(up ? 200 : 503, "{\"status\":\"" + status + "\"}")
+        .withHeader("Content-Type", "application/json")
+        .withHeader("Cache-Control", "no-store");
+  }
+
+  /** Serves the application's metrics SPI as bounded Prometheus text. */
+  private Response managementMetrics(ManagementOptions options) {
+    var text = metrics.prometheusText().orElse("");
+    if (text.length() > options.maxResponseBytes()) {
+      text = text.substring(0, options.maxResponseBytes());
+    }
+    return Response.of(200, text)
+        .withHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        .withHeader("Cache-Control", "no-store");
+  }
+
+  @Override
+  public synchronized Application management(ManagementOptions options) {
+    requireState(State.CONFIGURING);
+    management = Objects.requireNonNull(options, "options");
+    return this;
+  }
+
+  @Override
+  public Optional<ManagementOptions> management() {
+    return Optional.ofNullable(management);
+  }
+
+  @Override
+  public Optional<Server> managementServer() {
+    synchronized (managementLock) {
+      return Optional.ofNullable(managementServer);
+    }
+  }
+
+  @Override
+  public synchronized Application managementHealth(Health health) {
+    Objects.requireNonNull(health, "health");
+    if (state == State.CLOSED) {
+      throw new IllegalStateException("Application is closed");
+    }
+    if (managementHealth.size() >= ManagementOptions.MAX_HEALTH) {
+      if (management != null) {
+        throw new IllegalStateException(
+            "At most " + ManagementOptions.MAX_HEALTH + " Health instances can be exposed");
+      }
+      return this;
+    }
+    managementHealth.add(health);
+    healthSnapshot = List.copyOf(managementHealth);
+    return this;
   }
 
   /** Takes ownership of a bound listener, or closes it when the application closed meanwhile. */

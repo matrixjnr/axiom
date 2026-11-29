@@ -14,6 +14,8 @@ public final class com.jsgalactic.axiom.metrics.MetricsRegistry implements com.j
     descriptor: (Ljava/lang/String;)Ljava/util/List;
   public java.util.Optional<java.lang.String> help(java.lang.String);
     descriptor: (Ljava/lang/String;)Ljava/util/Optional;
+  public java.util.Optional<java.lang.String> prometheusText();
+    descriptor: ()Ljava/util/Optional;
   public long counterValue(java.lang.String, java.lang.String...);
     descriptor: (Ljava/lang/String;[Ljava/lang/String;)J
   public long droppedSeries();
