@@ -135,6 +135,9 @@ tests; `checkReadmeSnippets` fails when the README and the source differ.
 
 - **HTTP/1.1 listener on Netty** with keep-alive and pipelining; Netty stays behind the
   public API ([HTTP listeners](docs/http.md)).
+- **Opt-in compression**: bounded gzip/deflate request decoding and negotiated response
+  compression on a listener, with the body limits applied to decoded bytes and `TestClient`
+  unchanged ([compression](docs/http.md#compression)).
 - **Virtual-thread execution** with a per-request deadline (504) and cancellation
   ([execution](docs/execution.md)).
 - **Bounded admission**: an application-owned budget shared by all listeners and test clients,

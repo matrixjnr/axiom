@@ -125,7 +125,8 @@ class StaticFilesIntegrationTest {
       try (var stream = client.stream(get("/files/large.txt"))) {
         assertThat(stream.status()).isEqualTo(200);
         assertThat(stream.readAllText()).isEqualTo(CONTENT.repeat(10));
-        assertThat(stream.completion().isDone()).isTrue();
+        // The end-of-stream completion can be signalled just after the last bytes are read.
+        assertThat(stream.completion().toCompletableFuture().get(5, TimeUnit.SECONDS)).isNull();
       }
       var cancelled = client.stream(get("/files/huge.txt"));
       assertThat(cancelled.next().orElseThrow()).hasSize(16 * 1024);

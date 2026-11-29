@@ -39,6 +39,22 @@ final class WebSocketWire implements AutoCloseable {
     return handshake(target, KEY, "13", true);
   }
 
+  /** A valid handshake with extra request fields, for tests of other request headers. */
+  TreeMap<String, String> handshake(String target, String extraHeaders) throws IOException {
+    var request =
+        "GET "
+            + target
+            + " HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            + "Sec-WebSocket-Key: "
+            + KEY
+            + "\r\nSec-WebSocket-Version: 13\r\n"
+            + extraHeaders
+            + "\r\n";
+    out.write(request.getBytes(StandardCharsets.US_ASCII));
+    out.flush();
+    return response();
+  }
+
   /** Sends a handshake with supplied key and version, optionally with the Connection field. */
   TreeMap<String, String> handshake(
       String target, String key, String version, boolean connectionUpgrade) throws IOException {

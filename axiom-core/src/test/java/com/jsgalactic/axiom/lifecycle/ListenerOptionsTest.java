@@ -29,6 +29,7 @@ class ListenerOptionsTest {
     assertThat(defaults.ioThreads())
         .isEqualTo(Math.max(2, Runtime.getRuntime().availableProcessors()));
     assertThat(defaults.http2Enabled()).isFalse();
+    assertThat(defaults.compressionEnabled()).isFalse();
     assertThat(ListenerOptions.builder().build().toString()).isEqualTo(defaults.toString());
   }
 
@@ -53,6 +54,7 @@ class ListenerOptionsTest {
             .ioThreads(3)
             .transport(TransportKind.EPOLL)
             .http2(true)
+            .compression(true)
             .build();
     assertThat(options.shutdownGrace()).isEqualTo(Duration.ofSeconds(1));
     assertThat(options.idleTimeout()).isEqualTo(Duration.ofSeconds(2));
@@ -71,7 +73,10 @@ class ListenerOptionsTest {
     assertThat(options.ioThreads()).isEqualTo(3);
     assertThat(options.transport()).isEqualTo(TransportKind.EPOLL);
     assertThat(options.http2Enabled()).isTrue();
+    assertThat(options.compressionEnabled()).isTrue();
     assertThat(options.toBuilder().build().toString()).isEqualTo(options.toString());
+    assertThat(options.toBuilder().compression(false).build().compressionEnabled()).isFalse();
+    assertThat(options.compressionEnabled()).isTrue();
     assertThat(options.toBuilder().maxConnections(1).build().maxConnections()).isEqualTo(1);
     assertThat(options.maxConnections()).isEqualTo(9);
   }
