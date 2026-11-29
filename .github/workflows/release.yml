@@ -94,18 +94,20 @@ jobs:
           if-no-files-found: error
       - name: Upload bundle to Central Publisher Portal
         env:
-          CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
-          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+          # A Portal user token is itself a username/password pair; account credentials use the
+          # same base64(username:password) Bearer header.
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${CENTRAL_TOKEN_USERNAME:?CENTRAL_TOKEN_USERNAME secret is required}"
-          : "${CENTRAL_TOKEN_PASSWORD:?CENTRAL_TOKEN_PASSWORD secret is required}"
-          token="$(printf '%s:%s' "$CENTRAL_TOKEN_USERNAME" "$CENTRAL_TOKEN_PASSWORD" | base64 -w0)"
+          : "${CENTRAL_USERNAME:?CENTRAL_USERNAME secret is required}"
+          : "${CENTRAL_PASSWORD:?CENTRAL_PASSWORD secret is required}"
+          credentials="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 -w0)"
           version="$(sed -n 's/^version=//p' gradle.properties)"
           deployment="$(
             curl --fail-with-body --silent --show-error \
               --request POST \
-              --header "Authorization: Bearer $token" \
+              --header "Authorization: Bearer $credentials" \
               --form "bundle=@build/central-bundle.zip" \
               "https://central.sonatype.com/api/v1/publisher/upload?name=com.jsgalactic.axiom:${version}&publishingType=USER_MANAGED"
           )"

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Rename the Central publication secrets to `CENTRAL_USERNAME` / `CENTRAL_PASSWORD` and accept either generated user tokens or plain Sonatype account credentials: the Portal API uses the same `base64(username:password)` Bearer header for both. `docs/releasing.md` explains the fallback to a user token if account credentials are rejected.
 - Make release publishing an explicit manual action: a `v*` tag push or a workflow dispatch naming a tag or release branch starts the Release workflow; merges to `main` never publish. The `publish` job uses the `release` environment and uploads with `USER_MANAGED`, so the owner presses Publish in the Portal after validation.
 - Prepare guarded Maven Central publication: real POM developer metadata (id `matrixjnr`, name John Simiyu, URL `axiom.jsgalactic.com`, email `jonnyeinstein@gmail.com`), a signed `publishReleaseRepository` staging task, and a protected-environment Release job that zips the signed Maven layout with `.md5`/`.sha1` checksums and uploads it to the Central Publisher Portal with `USER_MANAGED` publishing. A tag upload only submits a deployment for validation; the owner presses Publish in the Portal. See `docs/releasing.md`.
 - Make the WebSocket backpressure test transport-agnostic: it sends frames until the server pauses reads instead of assuming a fixed count, and uses a bounded socket timeout while waiting for reads to resume. This removes Windows and io_uring timing flakes while keeping the pause/resume assertions.
