@@ -56,6 +56,11 @@ final class RequestDecompressor implements AutoCloseable {
     state = gzip ? HEADER : INFLATE;
   }
 
+  /** The coding this decoder accepts, from the listener's fixed set. */
+  String coding() {
+    return gzip ? "gzip" : "deflate";
+  }
+
   /**
    * Feeds the readable bytes of one network buffer, emitting decoded chunks to {@code sink}.
    * Returns false when the sink refused a chunk; the caller then answers the limit error and

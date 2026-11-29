@@ -480,7 +480,7 @@ listener for wire-level HTTP/2 tests.
 ## Compression
 
 ```java
-var options = ListenerOptions.builder().compression(true).build();
+var options = ListenerOptions.builder().compression(true).compressionLevel(1).build();
 var server = app.listen(new InetSocketAddress("0.0.0.0", 8080), options);
 ```
 
@@ -517,9 +517,18 @@ decoded array is allocated. Decoding uses a fixed 8 KiB scratch buffer and a gzi
 bounded to 64 KiB, and adds only the decoded bytes to the listener's reservation. A gzip
 member's CRC and length are verified. A compressed request therefore cannot turn a small
 upload into a large allocation, and a peer that sends a truncated or trailing-coded stream
-gets an opaque problem response. Compression is CPU work on the channel's I/O threads;
-enable it where the bandwidth saving is worth that cost, and keep the response body limit in
-mind when compressing highly compressible data.
+gets an opaque problem response.
+
+**Cost and tuning.** Compression is CPU work on the channel's I/O threads. It stays there
+deliberately: the work is bounded by the body limit, uses one copy-free buffer and needs no
+queue or extra copies, whereas an offloaded pool would add both and hurt tail latency on the
+very connections that benefit from compression. `compressionLevel` (1 to 9, default 6) trades
+CPU for bytes on responses; it has no effect on decompression, whose level the sender chose.
+The `axiom.http.compression.bytes`, `axiom.http.compression.responses` and
+`axiom.http.compression.time` metrics report wire bytes, representation bytes, outcomes and
+time in both directions, so the level can be chosen from evidence rather than guesswork.
+Enable compression where the bandwidth saving is worth that cost, and keep the response body
+limit in mind when compressing highly compressible data.
 
 ## Listener options
 
@@ -553,6 +562,7 @@ var server = app.listen(new InetSocketAddress("0.0.0.0", 8080), options);
 | `tls` | none (plain HTTP) | a `TlsOptions` | Serves HTTPS with the given certificate, protocols and client-authentication settings; validated at startup, see [TLS](tls.md) |
 | `http2` | `false` | `true` or `false` | Accepts HTTP/2 in addition to HTTP/1.x: `h2` through ALPN with TLS, h2c prior knowledge in cleartext; see [HTTP/2](#http2) |
 | `compression` | `false` | `true` or `false` | Decodes one gzip/deflate request coding and compresses eligible responses; bounded by the body limits; see [compression](#compression) |
+| `compressionLevel` | 6 | 1 to 9 | Deflater level for compressed responses; 1 spends less CPU and 9 produces smaller bodies; see [compression](#compression) |
 | `maxDiscardedInput` | 16 MiB | 0 to 1 GiB | Bytes discarded unread after an error or last response before the connection closes |
 | `maxConnections` | 128 | 1 to 1,000,000 | Open connections per listener |
 | `maxLingeringConnections` | 32 | 0 to 1,000,000 | Lingering connections that stop counting against `maxConnections`; zero keeps them on their regular slots |

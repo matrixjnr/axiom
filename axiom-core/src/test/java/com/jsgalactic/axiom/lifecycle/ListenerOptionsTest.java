@@ -30,6 +30,7 @@ class ListenerOptionsTest {
         .isEqualTo(Math.max(2, Runtime.getRuntime().availableProcessors()));
     assertThat(defaults.http2Enabled()).isFalse();
     assertThat(defaults.compressionEnabled()).isFalse();
+    assertThat(defaults.compressionLevel()).isEqualTo(6);
     assertThat(ListenerOptions.builder().build().toString()).isEqualTo(defaults.toString());
   }
 
@@ -55,6 +56,7 @@ class ListenerOptionsTest {
             .transport(TransportKind.EPOLL)
             .http2(true)
             .compression(true)
+            .compressionLevel(3)
             .build();
     assertThat(options.shutdownGrace()).isEqualTo(Duration.ofSeconds(1));
     assertThat(options.idleTimeout()).isEqualTo(Duration.ofSeconds(2));
@@ -74,6 +76,7 @@ class ListenerOptionsTest {
     assertThat(options.transport()).isEqualTo(TransportKind.EPOLL);
     assertThat(options.http2Enabled()).isTrue();
     assertThat(options.compressionEnabled()).isTrue();
+    assertThat(options.compressionLevel()).isEqualTo(3);
     assertThat(options.toBuilder().build().toString()).isEqualTo(options.toString());
     assertThat(options.toBuilder().compression(false).build().compressionEnabled()).isFalse();
     assertThat(options.compressionEnabled()).isTrue();
@@ -112,8 +115,10 @@ class ListenerOptionsTest {
             .maxRequestLine(256)
             .maxHeaderBytes(256)
             .ioThreads(1)
+            .compressionLevel(1)
             .build();
     assertThat(low.shutdownGrace()).isZero();
+    assertThat(low.compressionLevel()).isEqualTo(1);
     var high =
         ListenerOptions.builder()
             .shutdownGrace(day)
@@ -131,8 +136,10 @@ class ListenerOptionsTest {
             .maxRequestLine(65_536)
             .maxHeaderBytes(1024 * 1024)
             .ioThreads(1024)
+            .compressionLevel(ListenerOptions.MAX_COMPRESSION_LEVEL)
             .build();
     assertThat(high.maxHeaderBytes()).isEqualTo(1024 * 1024);
+    assertThat(high.compressionLevel()).isEqualTo(ListenerOptions.MAX_COMPRESSION_LEVEL);
   }
 
   @Test
@@ -164,6 +171,12 @@ class ListenerOptionsTest {
     checkInt("maxRequestLine", (b, v) -> b.maxRequestLine(v), 255, 65_537);
     checkInt("maxHeaderBytes", (b, v) -> b.maxHeaderBytes(v), 255, 1024 * 1024 + 1);
     checkInt("ioThreads", (b, v) -> b.ioThreads(v), 0, 1025);
+    checkInt(
+        "compressionLevel",
+        (b, v) -> b.compressionLevel(v),
+        0,
+        -1,
+        ListenerOptions.MAX_COMPRESSION_LEVEL + 1);
   }
 
   @Test

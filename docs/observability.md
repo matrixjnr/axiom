@@ -82,6 +82,9 @@ with the same name are summed. The name is chosen by the operator, never by a cl
 | `axiom.http.connections.rejected` | counter | `listener`, `reason` | Connections closed at once: `limit` (all slots taken) or `shutdown` (the listener was closing) |
 | `axiom.http.listener.bytes` | counter | `listener`, `direction` | Bytes read from (`in`) and written to (`out`) client sockets, including heads, framing and, on a TLS listener, the encrypted bytes |
 | `axiom.http.listener.answers` | counter | `listener`, `status` | Responses the listener gave itself without admission, such as 400, 408, 413, 414 and 431; `status` is the code, from the fixed set the transport can produce |
+| `axiom.http.compression.bytes` | counter | `listener`, `coding`, `form` | Bytes processed by `gzip`/`deflate` decompression of requests and compression of responses; `form` is `wire` (compressed) or `representation` (application bytes). Series exist only on listeners with [compression](http.md#compression) enabled |
+| `axiom.http.compression.responses` | counter | `listener`, `coding`, `outcome` | Responses for which compression was `compressed` (a smaller body was written) or `skipped` (the result was not smaller) |
+| `axiom.http.compression.time` | timer | `listener`, `coding`, `direction` | Time spent decompressing requests (`in`) and compressing responses (`out`), in nanoseconds |
 | `axiom.codec.duration` | timer | `operation`, `media_type` | Time a codec spent decoding (`decode`) or encoding (`encode`) a body |
 | `axiom.codec.failures` | counter | `operation`, `media_type` | Decodings or encodings that threw |
 

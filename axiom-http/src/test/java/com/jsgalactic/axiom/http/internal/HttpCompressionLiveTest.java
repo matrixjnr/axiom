@@ -28,11 +28,19 @@ class HttpCompressionLiveTest {
   private static final InetSocketAddress LOOPBACK = new InetSocketAddress("127.0.0.1", 0);
   private static final String TEXT = "hello compression";
   private static final String BODY = "compressible response body. ".repeat(100);
+  private static final String LEVEL_BODY =
+      "the quick brown fox jumps over the lazy dog. ".repeat(500);
 
   private static Server compressed(Fixture fixture) throws IOException {
+    return compressed(fixture, 6);
+  }
+
+  private static Server compressed(Fixture fixture, int level) throws IOException {
     var server =
         (NettyServer)
-            fixture.app.listen(LOOPBACK, ListenerOptions.builder().compression(true).build());
+            fixture.app.listen(
+                LOOPBACK,
+                ListenerOptions.builder().compression(true).compressionLevel(level).build());
     fixture.servers.add(server);
     return server;
   }
@@ -266,6 +274,87 @@ class HttpCompressionLiveTest {
         wire.frame(true, 1, "hello".getBytes(StandardCharsets.UTF_8));
         assertThat(wire.read().text()).isEqualTo("hello");
       }
+    }
+  }
+
+  @Test
+  void usesTheConfiguredDeflaterLevelForResponses() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.app.get("/big", ctx -> LEVEL_BODY);
+      var fastest = compressed(fixture, 1);
+      var smallest = compressed(fixture, ListenerOptions.MAX_COMPRESSION_LEVEL);
+      int fastSize;
+      int smallSize;
+      try (var wire = new Wire(fastest)) {
+        wire.write("GET /big HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n");
+        var reply = wire.read(false);
+        assertThat(new String(ungzip(reply.body()), StandardCharsets.UTF_8)).isEqualTo(LEVEL_BODY);
+        fastSize = reply.body().length;
+      }
+      try (var wire = new Wire(smallest)) {
+        wire.write("GET /big HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n");
+        var reply = wire.read(false);
+        assertThat(new String(ungzip(reply.body()), StandardCharsets.UTF_8)).isEqualTo(LEVEL_BODY);
+        smallSize = reply.body().length;
+      }
+      assertThat(smallSize).isLessThan(fastSize);
+    }
+  }
+
+  @Test
+  void recordsCompressionBytesResponsesAndTimeSeries() throws Exception {
+    try (var fixture = new Fixture()) {
+      var probe = new Probe();
+      fixture.app.metrics(probe);
+      fixture.app.post(
+          "/echo", ctx -> new String(ctx.request().body().bytes(), StandardCharsets.UTF_8));
+      fixture.app.get("/big", ctx -> BODY);
+      var server = compressed(fixture);
+      try (var wire = new Wire(server)) {
+        post(wire, "Content-Encoding: gzip\r\n", gzip(TEXT.getBytes(StandardCharsets.UTF_8)));
+        assertThat(wire.read(false).text()).isEqualTo(TEXT);
+      }
+      try (var wire = new Wire(server)) {
+        wire.write("GET /big HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n");
+        var reply = wire.read(false);
+        assertThat(new String(ungzip(reply.body()), StandardCharsets.UTF_8)).isEqualTo(BODY);
+      }
+      probe.await(
+          value -> value > 0,
+          ListenerMetrics.COMPRESSION_RESPONSES,
+          "listener",
+          "default",
+          "coding",
+          "gzip",
+          "outcome",
+          "compressed");
+      assertThat(
+              probe.value(
+                  ListenerMetrics.COMPRESSION_BYTES,
+                  "listener",
+                  "default",
+                  "coding",
+                  "gzip",
+                  "form",
+                  "wire"))
+          .isPositive();
+      assertThat(
+              probe.value(
+                  ListenerMetrics.COMPRESSION_BYTES,
+                  "listener",
+                  "default",
+                  "coding",
+                  "gzip",
+                  "form",
+                  "representation"))
+          .isPositive();
+      assertThat(probe.tagValues())
+          .contains(
+              ListenerMetrics.COMPRESSION_TIME + ":coding=gzip",
+              ListenerMetrics.COMPRESSION_TIME + ":direction=in",
+              ListenerMetrics.COMPRESSION_TIME + ":direction=out",
+              ListenerMetrics.COMPRESSION_BYTES + ":form=wire",
+              ListenerMetrics.COMPRESSION_BYTES + ":form=representation");
     }
   }
 
