@@ -23,7 +23,9 @@ import org.junit.jupiter.params.provider.EnumSource;
  * path, where {@code AUTO} means NIO; with the native libraries of the build platform, where {@code
  * AUTO} must pick one; and with io_uring alone on Linux, where {@code AUTO} must pick it. The
  * native cases here skip when the native transport is not usable and fail instead under {@code
- * -Daxiom.requireNativeTransport=true}.
+ * -Daxiom.requireNativeTransport=true}, but only for the transport this build is expected to
+ * provide ({@code axiom.expectedTransport}): an io_uring-only class path does not also require
+ * epoll or kqueue.
  */
 @Tag("integration")
 class TransportSelectionTest {
@@ -56,8 +58,26 @@ class TransportSelectionTest {
   }
 
   /**
-   * Skips a native case that cannot run here, unless native transports are required, in which case
-   * the one this system should have must be usable and anything else is skipped.
+   * Reports whether this build requires {@code kind} to be usable. A required native transport
+   * fails instead of skipping; the other native kinds on the class path are still allowed to skip.
+   */
+  private static boolean required(TransportKind kind) {
+    if (!REQUIRED) {
+      return false;
+    }
+    String expected = System.getProperty("axiom.expectedTransport", "NATIVE");
+    if ("IO_URING".equals(expected)) {
+      return kind == TransportKind.IO_URING;
+    }
+    if ("NATIVE".equals(expected)) {
+      return kind == nativeKindOfThisSystem();
+    }
+    return true;
+  }
+
+  /**
+   * Skips a native case that cannot run here, unless this build requires that transport, in which
+   * case it must be usable and a failure is reported instead.
    */
   private static void requireUsable(TransportKind kind) {
     boolean supported =
@@ -69,7 +89,7 @@ class TransportSelectionTest {
     if (found.transport() != null) {
       return;
     }
-    if (REQUIRED) {
+    if (required(kind)) {
       Assertions.fail(
           kind + " is required (axiom.requireNativeTransport) but is not usable: " + found.reason(),
           found.cause());

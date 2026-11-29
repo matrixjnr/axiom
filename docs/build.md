@@ -161,7 +161,10 @@ the native cases of `TransportSelectionTest` skip where the library cannot load,
 published `axiom-http`; the build resolves them in `nativeTransport` and `ioUringTransport`
 configurations used only by those tasks, and `gradle/verification-metadata.xml` holds the checksums
 of their jars (epoll and kqueue for x86_64 and aarch64, io_uring for x86_64, aarch64 and riscv64)
-and POMs, plus the compile-time transport-classes jars.
+and POMs, plus the compile-time transport-classes jars. CI adds a dedicated `native-io-uring` job
+on Linux that requires and verifies io_uring (see [Continuous integration](#continuous-integration)):
+both the Gradle flag and the XML assertion make an unusable io_uring fail the `check` aggregate
+instead of skipping silently.
 
 TLS tests (`TlsListenerTest`) generate their certificates with the JDK's own `keytool` from
 `java.home` and write the PEM files themselves, so they need a JDK rather than a JRE and no
@@ -234,9 +237,13 @@ environment variable.
 ```
 
 The `axiom.fuzz` convention sets `JAZZER_FUZZ=1` and passes libFuzzer
-`-seed=20261128 -runs=10000 -max_total_time=60 -timeout=10 -max_len=8192`, so a CI run terminates
-within one minute per target whichever bound is reached first. `fuzz` is deliberately not part of
-`check`; a finding makes the task fail and the CI job uploads the generated inputs.
+`-seed=20261128 -runs=10000 -max_total_time=60 -timeout=10 -max_len=8192`, so a default CI run
+terminates within one minute per target whichever bound is reached first. The first three flags are
+overridable with the Gradle properties `axiom.fuzz.seed`, `axiom.fuzz.runs` and
+`axiom.fuzz.seconds`; each must be a positive integer or configuration fails with a clear message.
+For example, `./gradlew fuzz -Paxiom.fuzz.runs=200000 -Paxiom.fuzz.seconds=300` extends every
+target while keeping the fixed seed. `fuzz` is deliberately not part of `check`; a finding makes
+the task fail and the CI job uploads the generated inputs.
 
 Seed corpora live in `src/test/resources/<package>/<TestClass>Inputs/<method>/` (for example
 `axiom-json/src/test/resources/com/jsgalactic/axiom/json/internal/JacksonBodyCodecFuzzTestInputs/fuzzJsonDecode/`)
@@ -250,8 +257,16 @@ ordinary test suite that asserts the fixed behavior. Re-running `./gradlew fuzz`
 and committed corpus reproduces it.
 
 The Build workflow has a separate `fuzz` job (15-minute timeout) that runs `./gradlew fuzz
---rerun-tasks --no-build-cache`. It needs no secret, blocks the `check` aggregate, and also runs on a
-weekly cron and on `workflow_dispatch`.
+--rerun-tasks --no-build-cache` with the defaults. It needs no secret, blocks the `check` aggregate,
+and also runs on a weekly cron and on `workflow_dispatch`.
+
+A separate `fuzz-campaign` job (60-minute timeout) runs only on `schedule` or `workflow_dispatch`:
+`./gradlew fuzz --rerun-tasks --no-build-cache -Paxiom.fuzz.runs=200000 -Paxiom.fuzz.seconds=300`
+with the fixed seed. It is exploratory and is **not** part of `check`, so it cannot block a pull
+request. It uploads the generated `.cifuzz-corpus/**` and any `*FuzzTestInputs/**` crash inputs as
+`fuzz-campaign-evidence` with 30-day retention, even when a crash stops the run; fetch the artifact
+from the corresponding scheduled or manually triggered workflow run. A finding requires triage:
+commit the crashing input as a seed and add a named regression test that asserts the fixed behavior.
 
 ## Coverage
 
@@ -534,16 +549,20 @@ the Gradle cache of `gradle/actions/setup-gradle`:
 | `unit` | `./gradlew <module>:test -Daxiom.requireAllocationTests=true -Daxiom.collectCoverage=true`, one job per module listed by `matrix`; uploads the module's test report on failure and its `test.exec` as `jacoco-unit-<module>` | 20 min |
 | `integration` | `./gradlew integrationTest -Daxiom.requireAllocationTests=true -Daxiom.collectCoverage=true` (axiom-http, integration-tests, examples/rest-api); uploads the test reports on failure and all `integrationTest.exec` files as `jacoco-integration` | 30 min |
 | `fuzz` | `./gradlew fuzz --rerun-tasks --no-build-cache`: the four Jazzer targets with a fixed seed, at most 10,000 executions and a 60-second budget each; uploads crash inputs on failure | 15 min |
+| `fuzz-campaign` | schedule/workflow_dispatch only: `./gradlew fuzz --rerun-tasks --no-build-cache -Paxiom.fuzz.runs=200000 -Paxiom.fuzz.seconds=300` with the fixed seed; uploads corpus and crash inputs as `fuzz-campaign-evidence` (30 days); exploratory, not in `check` | 60 min |
+| `native-io-uring` | `./gradlew :axiom-http:integrationTestIoUring -Daxiom.requireNativeTransport=true --rerun-tasks --no-build-cache`: requires a real io_uring listener on Linux; asserts the selection testcase ran and the suite has no failures, errors or skips, then uploads its XML | 20 min |
 | `quality` | downloads the `jacoco-*` artifacts, runs `./gradlew aggregateCoverage`, uploads `build/reports/jacoco/aggregateCoverage/` (XML and HTML) as `coverage-report`, then the hello smoke run `./gradlew :examples:hello:run --args="--smoke"` | 30 min |
 | `stress` | repeats `:axiom-http:integrationTest` three times with every CPU busy; diagnostic only, not needed by `check` | 30 min |
 | `cross-os` | runs `:axiom-http:integrationTest` on macOS and Windows runners so the socket-buffer assumptions are exercised beyond Linux; diagnostic only | 30 min |
-| `check` | needs `build`, `matrix`, `unit`, `integration`, `fuzz` and `quality` and fails unless each succeeded (it runs even when one failed or was cancelled) | 5 min |
+| `check` | needs `build`, `matrix`, `unit`, `integration`, `fuzz`, `native-io-uring` and `quality` and fails unless each succeeded (it runs even when one failed or was cancelled) | 5 min |
 | `commits` | pull requests only: `./gradlew clean check` on each commit (below) | 90 min |
 
 Branch protection requires the status check named `check`; the aggregate job keeps that
 name, so the required check stays valid. `commits` and the diagnostic `stress`/`cross-os`
-jobs are not part of `check`, as before. `fuzz` is part of `check` but remains separate from
-the test matrix so its longer, bounded runs do not slow the fast unit jobs. The
+jobs are not part of `check`, as before, and neither is the scheduled-only `fuzz-campaign`.
+`fuzz` is part of `check` but remains separate from the test matrix so its longer, bounded runs do
+not slow the fast unit jobs. `native-io-uring` is part of `check`: on Linux CI, io_uring must be
+usable and a real listener must have run, not skipped. The
 `unit` matrix is generated by the root `unitTestMatrix` task (modules whose `test` task is
 enabled and that have a test class not tagged `integration`), so a new module with tests is
 picked up automatically; `integration` likewise picks up every `integrationTest` task through

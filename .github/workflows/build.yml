@@ -201,11 +201,60 @@ jobs:
             */src/test/resources/**/*FuzzTestInputs/
             */.cifuzz-corpus/
           if-no-files-found: ignore
+  # A finding requires triage: commit the crashing input as a seed and add a named regression test.
+  # Extended exploratory campaign, scheduled/manual only and deliberately outside `check`, so it
+  # never blocks a pull request.
+  fuzz-campaign:
+    name: 'Fuzz campaign (finding requires triage: seed + named regression test)'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Run the extended Jazzer campaign
+        run: ./gradlew fuzz --rerun-tasks --no-build-cache -Paxiom.fuzz.runs=200000 -Paxiom.fuzz.seconds=300
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-campaign-evidence
+          path: |
+            **/.cifuzz-corpus/**
+            **/*FuzzTestInputs/**
+          retention-days: 30
+          if-no-files-found: ignore
+  # Proves a real io_uring listener: with native transports required, an unusable io_uring fails
+  # instead of skipping. The XML assertion rejects a suite that skipped the selection case.
+  native-io-uring:
+    name: Native io_uring (required listener, no skips)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Run integration tests with io_uring required
+        run: ./gradlew :axiom-http:integrationTestIoUring -Daxiom.requireNativeTransport=true --rerun-tasks --no-build-cache
+      - name: Assert a real io_uring listener was exercised
+        run: python3 .github/scripts/verify-io-uring-results.py
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-io-uring-results
+          path: axiom-http/build/test-results/integrationTestIoUring/TEST-com.jsgalactic.axiom.http.internal.TransportSelectionTest.xml
+          if-no-files-found: warn
   # Branch protection requires a status check named `check`; this job keeps that name and passes
   # only when every job above succeeded.
   check:
     if: always()
-    needs: [build, matrix, unit, integration, quality, fuzz]
+    needs: [build, matrix, unit, integration, quality, fuzz, native-io-uring]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
