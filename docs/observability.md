@@ -187,6 +187,15 @@ registry. A name keeps one kind and one set of tag keys; tag values remain calle
 them to route templates, methods and other fixed sets. Readers, views and exporters belong to the
 application.
 
+**Exposition and the management port.** The management `/metrics` endpoint serves
+`Metrics.prometheusText()`, which only the built-in `MetricsRegistry` implements. This adapter builds
+against the OpenTelemetry API only and owns no SDK, reader or exporter, so it cannot enumerate the
+series the SDK holds and deliberately does not keep a second copy. Configure an SDK `MetricReader`
+or the OpenTelemetry Prometheus exporter in the application and expose that endpoint (or send
+metrics to a Collector). Axiom's runtime series can also appear on the management port by installing
+a `MetricsRegistry` as the application's `Metrics` implementation, or a small composite that
+delegates to both. See [management listener](#management-listener).
+
 ## Micrometer (`axiom-metrics-micrometer`)
 
 The opt-in `axiom-metrics-micrometer` module depends on `io.micrometer:micrometer-core` only. It
@@ -203,6 +212,16 @@ objectives of 1 ms through 10 s (`MicrometerMetrics.DEFAULT_BUCKETS`, the same b
 registry) and a published percentile histogram. Nothing is registered until a metric is looked
 up, and the adapter adds no HTTP endpoint, Prometheus renderer, StatsD client or JMX bridge.
 Micrometer registries and an OpenTelemetry Collector provide those publication paths.
+
+**Exposition and the management port.** The management `/metrics` endpoint serves
+`Metrics.prometheusText()`, which only the built-in `MetricsRegistry` implements. This adapter
+records through an application-owned `MeterRegistry` and deliberately owns no snapshot of its own:
+duplicating every series just to render a second view would let the two drift and would grow with
+the registry. To expose these metrics as Prometheus text, add `micrometer-registry-prometheus` and
+serve `PrometheusMeterRegistry.scrape()` from an application route (or use Spring Boot Actuator).
+Axiom's runtime series can also appear on the management port by installing a `MetricsRegistry` as
+the application's `Metrics` implementation, or a small composite that delegates to both. See
+[management listener](#management-listener).
 
 ## Health and readiness
 
@@ -290,10 +309,12 @@ probe makes the answer DOWN; at most `ManagementOptions.MAX_HEALTH` are kept. Th
 paths exist when at least one `Health` was built before the first listen. The scrape
 calls `Metrics.prometheusText()` on every request; `MetricsRegistry` implements it with
 `PrometheusText.render(this)`, so the text is always the application's current metrics.
-An implementation without a text form (including `Metrics.NOOP`, the OTel and the
-Micrometer adapters) serves an empty 200; add your own exporter if you need text from
-those. The runtime truncates the text at `maxResponseBytes` and refuses request bodies
-above `maxRequestBody` (64 KiB each by default), so the endpoint stays small.
+`Metrics.NOOP` and the OTel and Micrometer adapters have no text form and serve an empty
+200: those adapters deliberately leave exposition to the application's exporter. See their
+sections above for the concrete alternatives (a Micrometer Prometheus registry, an OTel SDK
+reader or exporter, or a `MetricsRegistry` composite). The runtime truncates the text at
+`maxResponseBytes` and refuses request bodies above `maxRequestBody` (64 KiB each by default),
+so the endpoint stays small.
 
 **Bind and exposure.** The default host is `127.0.0.1`. A wildcard address such as
 `0.0.0.0` or `::` is refused at startup unless `allowWildcardBind(true)` is set
