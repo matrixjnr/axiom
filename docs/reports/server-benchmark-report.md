@@ -91,9 +91,13 @@ Resource accounting is captured before and after each measured window:
   and cover **this whole JVM**, which hosts both the in-process server and the load generator.
   They are not server-only counters.
 - `committedVirtualMemoryBytes` is the address space guaranteed to this JVM, not resident memory.
-- `rssBytes` is the resident set of this same JVM, read from `/proc/self/status` on Linux. The JDK
-  platform MXBean has no resident-set counter, so on Windows the field is null and `rssSource`
-  says why. The harness does not shell out to OS tools to invent a value.
+- `rssBytes` is the resident set of this same JVM, read from `/proc/self/status` on Linux and from
+  Windows `WorkingSet64` through PowerShell on Windows. The JDK platform MXBean has no
+  resident-set counter, so the harness asks the OS: on Windows it runs
+  `(Get-Process -Id <pid>).WorkingSet64` for this JVM with a five-second timeout and records the
+  command as `rssSource`. If PowerShell is missing, times out, fails or prints no numeric byte
+  count, the field stays null and `rssSource` says why. No credential is read, logged or echoed;
+  this is process memory only.
 - `totalPhysicalMemoryBytes` and `freePhysicalMemoryBytes` are host-wide.
 - `gc` holds cumulative collection counts and milliseconds per HotSpot collector bean for this
   JVM, including warmup.

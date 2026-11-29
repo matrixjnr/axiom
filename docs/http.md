@@ -588,7 +588,14 @@ explicitly and checks selection, HTTP, HTTPS and shutdown on it; a unit test pin
 `IO_URING` kind fails resolution and startup before a socket exists when its classes are absent.
 On a platform without the matching Netty native library, or where the library cannot load, the
 native cases skip cleanly. `-Daxiom.requireNativeTransport=true` turns that skip into a failure for
-the native tasks, for CI jobs that must prove the native transport ran.
+the native tasks, for CI jobs that must prove the native transport ran. CI runs a dedicated
+`native-io-uring` job on ubuntu-latest with that flag: `./gradlew
+:axiom-http:integrationTestIoUring -Daxiom.requireNativeTransport=true --rerun-tasks
+--no-build-cache`. It then parses `TransportSelectionTest`'s XML and requires at least one
+testcase, `failures="0"` and `errors="0"` for the suite, and no skip for
+`autoPicksTheNativeTransportExactlyWhenTheBuildProvidesIt`. The XML is uploaded as evidence and the
+job is part of `check`, so CI requires and verifies a real io_uring listener on Linux rather than
+accepting a silent skip.
 
 ### Decision: the default and io_uring
 

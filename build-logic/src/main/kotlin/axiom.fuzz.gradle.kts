@@ -1,3 +1,5 @@
+import org.gradle.api.GradleException
+
 // Applied by the four modules with protocol parsers. Jazzer 0.30.0's JUnit integration runs on
 // the project's JUnit 6.1.3 platform (verified by the regression tests and the fuzz tasks), so the
 // normal test runtime does not need to be downgraded.
@@ -12,12 +14,23 @@ dependencies {
     "testImplementation"(libs.findLibrary("jazzer-junit").get())
 }
 
-// The same fixed inputs for every CI run: seed, at most 10,000 executions and a 60-second time
-// budget (whichever ends first). Jazzer passes the remaining libFuzzer flags through JUnit
-// configuration parameters; the first argument is the conventional argv[0] placeholder.
-val fuzzSeed = "20261128"
-val fuzzRuns = "10000"
-val fuzzSeconds = "60"
+// Defaults give every CI run the same fixed seed, at most 10,000 executions and a 60-second time
+// budget (whichever ends first). Gradle properties can extend a campaign; a non-positive or
+// non-numeric override fails configuration instead of silently changing the run. Jazzer passes the
+// remaining libFuzzer flags through JUnit configuration parameters; the first argument is the
+// conventional argv[0] placeholder.
+fun positiveFuzzProperty(name: String, default: String): String {
+    val value = providers.gradleProperty(name).getOrElse(default)
+    val number = value.toLongOrNull()
+    if (number == null || number <= 0) {
+        throw GradleException("Gradle property '$name' must be a positive integer, but was '$value'.")
+    }
+    return value
+}
+
+val fuzzSeed = positiveFuzzProperty("axiom.fuzz.seed", "20261128")
+val fuzzRuns = positiveFuzzProperty("axiom.fuzz.runs", "10000")
+val fuzzSeconds = positiveFuzzProperty("axiom.fuzz.seconds", "60")
 
 tasks.register<Test>("fuzz") {
     group = "verification"

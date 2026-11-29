@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /** Captures host, runtime and process-resource facts alongside each retained run. */
@@ -99,43 +100,128 @@ final class Environment {
           new GcSnapshot(
               collector.getName(), collector.getCollectionCount(), collector.getCollectionTime()));
     }
-    Long rss = null;
-    String rssSource = "unavailable";
-    Path status = Path.of("/proc/self/status");
-    if (Files.isReadable(status)) {
-      try {
-        for (String line : Files.readAllLines(status, StandardCharsets.UTF_8)) {
-          if (line.startsWith("VmRSS:")) {
-            String[] fields = line.trim().split("\\s+");
-            rss = Long.parseLong(fields[1]) * 1024;
-            rssSource = "/proc/self/status VmRSS";
-            break;
-          }
-        }
-      } catch (IOException | NumberFormatException e) {
-        rssSource = "unavailable: " + e.getClass().getSimpleName();
-      }
-    }
+    RssReading reading = rssReading();
     String scope =
         "processCpuTimeNanos and processCpuLoad come from com.sun.management.OperatingSystemMXBean "
             + "and cover this whole JVM, which hosts both the in-process Axiom server and the "
             + "load generator; they are not server-only counters. committedVirtualMemoryBytes is "
             + "the address space guaranteed to this JVM, not resident memory. rssBytes is the "
-            + "resident set of this same JVM read from "
-            + "/proc/self/status on Linux only, and is null where the JDK exposes no RSS counter. "
+            + "resident set of this same JVM (server and load generator in one process), read "
+            + "from /proc/self/status on Linux and from Windows WorkingSet64 via PowerShell on "
+            + "Windows; it is null where neither source is available. "
             + "total/freePhysicalMemoryBytes are host-wide. gc counts and milliseconds are "
             + "cumulative per HotSpot collector bean for this JVM and include warmup.";
     return new Resources(
         bean.getProcessCpuTime(),
         bean.getProcessCpuLoad(),
         bean.getCommittedVirtualMemorySize(),
-        rss,
-        rssSource,
+        reading.bytes(),
+        reading.source(),
         bean.getTotalMemorySize(),
         bean.getFreeMemorySize(),
         List.copyOf(gc),
         scope);
   }
+
+  /**
+   * Reads the resident set of this JVM from the platform's RSS source.
+   *
+   * <p>Prefers the Linux proc status file when it is readable; on Windows it runs PowerShell for
+   * the current process's {@code WorkingSet64}. Neither path fails the capture: an unreadable file,
+   * a missing or failing PowerShell, a timeout or an unparsable answer yields null bytes with a
+   * source string that explains the absence.
+   */
+  private static RssReading rssReading() {
+    Path status = Path.of("/proc/self/status");
+    if (Files.isReadable(status)) {
+      try {
+        for (String line : Files.readAllLines(status, StandardCharsets.UTF_8)) {
+          if (line.startsWith("VmRSS:")) {
+            String[] fields = line.trim().split("\\s+");
+            return new RssReading(Long.parseLong(fields[1]) * 1024, "/proc/self/status VmRSS");
+          }
+        }
+      } catch (IOException | NumberFormatException e) {
+        return new RssReading(
+            null, "unavailable: /proc/self/status " + e.getClass().getSimpleName());
+      }
+      return new RssReading(null, "unavailable: /proc/self/status has no VmRSS line");
+    }
+    if (isWindows()) {
+      return windowsRss();
+    }
+    return new RssReading(null, "unavailable: /proc/self/status is not readable on this platform");
+  }
+
+  /**
+   * Parses the decimal byte count printed by PowerShell's {@code WorkingSet64}.
+   *
+   * <p>Surrounding whitespace and line endings are ignored. The whole remaining text must be a
+   * non-negative decimal {@code long}; otherwise null is returned. This method never starts a
+   * process, so every invalid shape can be checked without PowerShell.
+   */
+  static Long parseWorkingSet(String output) {
+    if (output == null) {
+      return null;
+    }
+    String value = output.trim();
+    if (value.isEmpty()) {
+      return null;
+    }
+    try {
+      long bytes = Long.parseLong(value);
+      return bytes < 0 ? null : bytes;
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Asks PowerShell for this JVM's {@code WorkingSet64} and records the command used.
+   *
+   * <p>The query is bounded to five seconds and its error stream is merged into its output. On
+   * success the source is the exact command; on any failure or timeout the bytes are null and the
+   * source names the command and the failure.
+   */
+  private static RssReading windowsRss() {
+    String command = "(Get-Process -Id " + ProcessHandle.current().pid() + ").WorkingSet64";
+    var builder =
+        new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command", command)
+            .redirectErrorStream(true);
+    try {
+      Process process = builder.start();
+      if (!process.waitFor(5, TimeUnit.SECONDS)) {
+        process.destroyForcibly();
+        return new RssReading(null, "unavailable: PowerShell timed out: " + command);
+      }
+      String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      if (process.exitValue() != 0) {
+        return new RssReading(
+            null, "unavailable: PowerShell exited " + process.exitValue() + ": " + command);
+      }
+      Long bytes = parseWorkingSet(output);
+      if (bytes == null) {
+        return new RssReading(
+            null, "unavailable: PowerShell returned no numeric byte count: " + command);
+      }
+      return new RssReading(bytes, command);
+    } catch (IOException e) {
+      return new RssReading(
+          null,
+          "unavailable: PowerShell failed with " + e.getClass().getSimpleName() + ": " + command);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return new RssReading(null, "unavailable: PowerShell was interrupted: " + command);
+    }
+  }
+
+  /** Whether this JVM runs on Windows, where {@code /proc} is not an RSS source. */
+  private static boolean isWindows() {
+    return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+  }
+
+  /** The RSS value and the command or reason retained beside it. */
+  private record RssReading(Long bytes, String source) {}
 
   private static String linuxCpuModel(List<String> notes) {
     Path cpuinfo = Path.of("/proc/cpuinfo");
