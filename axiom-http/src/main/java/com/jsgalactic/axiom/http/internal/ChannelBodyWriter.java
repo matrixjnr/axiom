@@ -39,6 +39,7 @@ final class ChannelBodyWriter implements BodyWriter {
   private final long limit;
   private final long stallNanos;
   private final StreamMetrics.Scope metrics;
+  private final StreamCompressor compressor;
   private final ReentrantLock lock = new ReentrantLock();
   private final Condition changed = lock.newCondition();
   private final AtomicReference<Reason> aborted = new AtomicReference<>();
@@ -53,11 +54,27 @@ final class ChannelBodyWriter implements BodyWriter {
       long limit,
       long stallNanos,
       StreamMetrics.Scope metrics) {
+    this(channel, execution, limit, stallNanos, metrics, null);
+  }
+
+  /**
+   * Creates a writer that optionally deflates the body before handing it to the channel. The cap,
+   * deadlines, backpressure and abort reasons are always on the bytes the handler writes, never on
+   * the compressed bytes the channel carries.
+   */
+  ChannelBodyWriter(
+      Channel channel,
+      ExecutionContext execution,
+      long limit,
+      long stallNanos,
+      StreamMetrics.Scope metrics,
+      StreamCompressor compressor) {
     this.channel = channel;
     this.execution = execution;
     this.limit = limit;
     this.stallNanos = stallNanos;
     this.metrics = metrics;
+    this.compressor = compressor;
   }
 
   @Override
@@ -77,24 +94,55 @@ final class ChannelBodyWriter implements BodyWriter {
     for (int sent = 0; sent < length; ) {
       int piece = Math.min(PIECE, length - sent);
       awaitWritable();
-      var buffer = channel.alloc().buffer(piece);
-      buffer.writeBytes(bytes, offset + sent, piece);
-      // A failed write means the connection is gone; the next write or wait reports it.
-      channel
-          .writeAndFlush(new DefaultHttpContent(buffer))
-          .addListener(done -> {
-            if (!done.isSuccess()) {
-              abort(shutdown ? Reason.SHUTDOWN : Reason.CLIENT_DISCONNECTED);
-            }
-          });
+      if (compressor == null) {
+        enqueue(bytes, offset + sent, piece);
+      } else {
+        byte[] compressed = compressor.write(bytes, offset + sent, piece);
+        if (compressed.length > 0) {
+          enqueue(compressed, 0, compressed.length);
+        }
+      }
       sent += piece;
       written += piece;
+    }
+  }
+
+  private void enqueue(byte[] bytes, int offset, int length) {
+    var buffer = channel.alloc().buffer(length);
+    buffer.writeBytes(bytes, offset, length);
+    // A failed write means the connection is gone; the next write or wait reports it.
+    channel
+        .writeAndFlush(new DefaultHttpContent(buffer))
+        .addListener(done -> {
+          if (!done.isSuccess()) {
+            abort(shutdown ? Reason.SHUTDOWN : Reason.CLIENT_DISCONNECTED);
+          }
+        });
+  }
+
+  /**
+   * Flushes the final compressed block and trailer. No-op for an uncompressed stream. Called after
+   * the body returns and before the final chunk, so the two stay in order on the event loop.
+   */
+  void finish() throws IOException {
+    if (compressor == null) {
+      return;
+    }
+    byte[] last = compressor.finish();
+    if (last.length > 0) {
+      awaitWritable();
+      enqueue(last, 0, last.length);
     }
   }
 
   @Override
   public long bytesWritten() {
     return written;
+  }
+
+  /** Wire bytes produced by the compressor, or zero when the body was not compressed. */
+  long compressedBytes() {
+    return compressor == null ? 0 : compressor.bytesWritten();
   }
 
   @Override
@@ -169,9 +217,12 @@ final class ChannelBodyWriter implements BodyWriter {
     }
   }
 
-  /** Marks the stream body as returned. */
+  /** Marks the stream body as returned and frees the compressor's native state. */
   void end() {
     ended = true;
+    if (compressor != null) {
+      compressor.close();
+    }
   }
 
   private void check() throws StreamAbortedException {

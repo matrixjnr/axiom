@@ -507,8 +507,15 @@ application set, unless it is `*`. A response that already has a `Content-Encodi
 already-compressed media type (`gzip`/`zip`/font formats, `image/`, `audio/`, `video/`), a
 `Content-Range`, or status 204, 304, 206 or 416 is never compressed. HEAD responses,
 streamed responses of unknown length, and WebSocket upgrade responses are never compressed.
-An application that needs a different policy can compress in a handler and set
-`Content-Encoding` itself; the listener will not compress that response again.
+
+A streamed response whose total representation length is known is compressed too, provided its
+status is 200 and the request is not HEAD or HTTP/1.0. `Content-Encoding` and `Vary` are sent
+with the head; the body stays chunked because the compressed length is not known in advance.
+Compression is flushed with each write, so it adds no latency beyond the existing backpressure,
+and the byte cap, deadline and cancellation still apply to the bytes the handler writes, not to
+the compressed bytes on the wire. Static files served through `StaticFiles` are the built-in
+example of such a stream. An application that needs a different policy can compress in a
+handler and set `Content-Encoding` itself; the listener will not compress that response again.
 
 **Bounds and security.** Both the wire length and the decoded length of a request body are
 checked against `app.maxRequestBody` and the listener's `maxInFlightBodyBytes`; a body that
