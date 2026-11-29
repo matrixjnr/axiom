@@ -54,12 +54,16 @@ import io.netty.handler.codec.http2.Http2StreamChannel;
 import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.util.ReferenceCounted;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -74,6 +78,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
 
 /** All mutable connection state belongs to the channel's event loop. */
 final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
@@ -84,6 +90,26 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   static final Duration REQUEST_HEAD_TIMEOUT = ListenerOptions.defaults().headTimeout();
 
   private static final Pattern CONTENT_LENGTH = Pattern.compile("[0-9]{1,18}");
+
+  /** Below this size compression rarely pays for itself, so the body is sent verbatim. */
+  static final int MIN_COMPRESS_BYTES = 512;
+
+  /** The codings this listener can decode and produce, in preference order. */
+  private static final List<String> CODINGS = List.of("gzip", "deflate");
+
+  private static final Pattern CODING_TOKEN = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
+
+  /** Media types that are already compressed, and so are never compressed again. */
+  private static final Set<String> COMPRESSED_TYPES =
+      Set.of(
+          "application/gzip",
+          "application/x-gzip",
+          "application/zip",
+          "application/x-compressed",
+          "application/x-7z-compressed",
+          "application/x-rar-compressed",
+          "font/woff",
+          "font/woff2");
 
   /**
    * Outstanding requests per connection, including the active one. A further request is not
@@ -174,6 +200,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   /** True for a channel of an HTTP/2 stream; framing and trailers then follow HTTP/2 rules. */
   private final boolean http2;
 
+  /** Whether this listener decodes request codings and compresses eligible responses. */
+  private final boolean compression;
+
   private final ArrayDeque<Exchange> pending = new ArrayDeque<>();
   private Exchange receiving;
   private boolean busy;
@@ -258,8 +287,17 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
 
   private boolean bodyChunked;
   private long declaredLength;
+
+  /** Decoded body length; wire bytes are counted separately when a coding is applied. */
   private int bodyLength;
+
   private int bodyLimit;
+
+  /** Decoder of one request coding, null when the body is sent verbatim. */
+  private RequestDecompressor decompressor;
+
+  /** Wire bytes of a decoded body, bounded by the same body limit as decoded bytes. */
+  private int wireLength;
 
   /** Body bytes of requests buffered in {@code pending}, bounded by twice the body limit. */
   private long queuedBodyBytes;
@@ -371,6 +409,7 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       boolean http2) {
     this.budget = budget;
     this.http2 = http2;
+    this.compression = settings.options().compressionEnabled();
     this.listenerMetrics = listenerMetrics;
     this.slot = slot;
     this.listenerClosing = listenerClosing;
@@ -432,6 +471,11 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   /** Releases a partially received body and its deadline timer; idempotent. */
   private void releaseBody() {
     bodyBuilder = null;
+    if (decompressor != null) {
+      decompressor.close();
+      decompressor = null;
+    }
+    wireLength = 0;
     if (streaming != null) {
       streaming.close();
       streaming = null;
@@ -516,6 +560,10 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
         return;
       }
       if (message instanceof LastHttpContent last) {
+        if (decompressor != null && !decompressor.finish()) {
+          fail(ctx, 400);
+          return;
+        }
         if (http2 && !last.trailingHeaders().isEmpty()) {
           mergeTrailers(last);
         }
@@ -551,6 +599,7 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     }
     var headers = request.headers();
     boolean chunked = headers.contains(HttpHeaderNames.TRANSFER_ENCODING);
+    String coding = null;
     long length;
     try {
       if (chunked && headers.contains(HttpHeaderNames.CONTENT_LENGTH)) {
@@ -571,10 +620,46 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
         fail(ctx, 400);
         return false;
       }
-      if (chunked
-          && !codings.getFirst().trim().equalsIgnoreCase(HttpHeaderValues.CHUNKED.toString())) {
-        fail(ctx, 501);
-        return false;
+      if (chunked) {
+        var list = codings.getFirst().split(",");
+        boolean framed =
+            list[list.length - 1].trim().equalsIgnoreCase(HttpHeaderValues.CHUNKED.toString());
+        if (list.length == 1 && framed) {
+          // Ordinary chunked framing; no transfer coding to decode.
+        } else if (compression && list.length == 2 && framed && decodingCoding(list[0])) {
+          coding = list[0].trim().toLowerCase(Locale.ROOT);
+        } else if (compression && framed && onlyDecodingCodings(list, list.length - 1)) {
+          // Several codings or a repeated one; at most one may be decoded.
+          fail(ctx, 400);
+          return false;
+        } else {
+          fail(ctx, 501);
+          return false;
+        }
+      }
+      if (compression) {
+        String contentCoding = null;
+        boolean multiple = false;
+        for (var value : headers.getAll(HttpHeaderNames.CONTENT_ENCODING)) {
+          for (var part : value.split(",")) {
+            var token = part.trim().toLowerCase(Locale.ROOT);
+            if (token.isEmpty() || token.equals("identity")) {
+              continue;
+            }
+            if (!decodingCoding(token) || contentCoding != null) {
+              multiple = true;
+            } else {
+              contentCoding = token;
+            }
+          }
+        }
+        if (multiple || (contentCoding != null && coding != null)) {
+          fail(ctx, 415);
+          return false;
+        }
+        if (contentCoding != null) {
+          coding = contentCoding;
+        }
       }
       var declared = headers.getAll(HttpHeaderNames.CONTENT_LENGTH);
       // The decoder already rejects signs, empty values and non-digits; this keeps the rule
@@ -598,7 +683,19 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     for (var header : headers) {
       fields.merge(header.getKey(), header.getValue(), (first, next) -> first + ", " + next);
     }
+    if (coding != null) {
+      // A handler sees the decoded representation, never the wire coding.
+      fields.remove(HttpHeaderNames.CONTENT_ENCODING.toString());
+      if (chunked) {
+        fields.put(
+            HttpHeaderNames.TRANSFER_ENCODING.toString(), HttpHeaderValues.CHUNKED.toString());
+      }
+    }
     boolean upgradeRequested = headers.contains(HttpHeaderNames.UPGRADE);
+    if (upgradeRequested && coding != null) {
+      fail(ctx, 415);
+      return false;
+    }
     Request prepared;
     InetSocketAddress peer;
     try {
@@ -661,6 +758,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     if (chunked || length > 0) {
       bodyChunked = chunked;
       declaredLength = length;
+      if (coding != null) {
+        decompressor = new RequestDecompressor(coding);
+      }
       // Declared bodies are reserved in full against the per-connection bound up front.
       if (!chunked && queuedBodyBytes + length > 2L * bodyLimit) {
         fail(ctx, 503);
@@ -797,6 +897,24 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     return true;
   }
 
+  /** True when a transfer-encoding token is one this listener can decode. */
+  private static boolean decodingCoding(String value) {
+    return CODINGS.contains(value.trim().toLowerCase(Locale.ROOT));
+  }
+
+  /** True when the first {@code count} tokens are all decodable codings. */
+  private static boolean onlyDecodingCodings(String[] values, int count) {
+    if (count == 0) {
+      return false;
+    }
+    for (int i = 0; i < count; i++) {
+      if (!decodingCoding(values[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** True when a comma-separated header contains the expected case-insensitive token. */
   private static boolean token(HttpHeaders headers, CharSequence name, CharSequence expected) {
     for (var value : headers.getAll(name)) {
@@ -830,6 +948,26 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     continuePending =
         false; // The client sent the body without waiting; no interim response is needed.
     int readable = content.readableBytes();
+    if (decompressor != null) {
+      wireLength += readable;
+      // Both representations are bounded: wire bytes bound the work of decoding, decoded bytes
+      // bound what the handler and the listener hold.
+      if (wireLength > bodyLimit) {
+        fail(ctx, 413);
+        return false;
+      }
+      if (!bodyChunked && wireLength > declaredLength) {
+        fail(ctx, 400);
+        return false;
+      }
+      try {
+        return decompressor.decode(
+            content, (bytes, offset, length) -> decoded(ctx, bytes, offset, length));
+      } catch (RequestDecompressor.Malformed malformed) {
+        fail(ctx, 400);
+        return false;
+      }
+    }
     long total = (long) bodyLength + readable;
     if (total > bodyLimit) {
       fail(ctx, 413);
@@ -882,6 +1020,49 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   }
 
   /**
+   * Appends decoded bytes to the request body, applying the same byte and budget limits as wire
+   * bytes. The decoded length, not the announced wire length, decides whether the body fits.
+   */
+  private boolean decoded(ChannelHandlerContext ctx, byte[] bytes, int offset, int length) {
+    long total = (long) bodyLength + length;
+    if (total > bodyLimit) {
+      fail(ctx, 413);
+      return false;
+    }
+    long held = streaming == null ? 0 : streaming.bytesReceived();
+    if (queuedBodyBytes + held + length > 2L * bodyLimit) {
+      fail(ctx, 503);
+      return false;
+    }
+    if (streaming != null) {
+      if (!streaming.accept(bytes, offset, length)) {
+        fail(ctx, 503);
+        return false;
+      }
+      bodyLength = (int) total;
+      return true;
+    }
+    if (bodyBuilder == null) {
+      int capacity = (int) Math.min(bodyLimit, Math.max(INITIAL_BODY_CAPACITY, total));
+      if (!receivingReservation.grow(capacity)) {
+        fail(ctx, 503);
+        return false;
+      }
+      bodyBuilder = Body.builder(receiving.request().header("Content-Type").orElse(null), capacity);
+    } else if (total > bodyBuilder.capacity()) {
+      int capacity = (int) Math.min(bodyLimit, Math.max(total, 2L * bodyBuilder.capacity()));
+      if (!receivingReservation.grow(capacity - bodyBuilder.capacity())) {
+        fail(ctx, 503);
+        return false;
+      }
+      bodyBuilder.capacity(capacity);
+    }
+    bodyBuilder.write(ByteBuffer.wrap(bytes, offset, length));
+    bodyLength = (int) total;
+    return true;
+  }
+
+  /**
    * Makes HTTP/2 request trailers ordinary headers of a buffered request. A streaming handler
    * already holds its request when the trailers arrive, so they are not visible to it.
    */
@@ -919,7 +1100,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       return;
     }
     if (bodyBuilder != null) {
-      if (bodyLength != declaredLength && !bodyChunked) {
+      // A decoded body is a different length from the wire body it arrived in.
+      if (!bodyChunked
+          && (decompressor == null ? bodyLength != declaredLength : wireLength != declaredLength)) {
         fail(ctx, 400);
         return;
       }
@@ -1211,6 +1394,21 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     ReferenceCounted owned = null;
     try {
       var bytes = head ? new byte[0] : response.body();
+      String encoding = null;
+      if (compression
+          && !head
+          && !response.streamed()
+          && bytes.length >= MIN_COMPRESS_BYTES
+          && compressible(exchange, response)) {
+        var chosen = negotiate(exchange.request().header("Accept-Encoding").orElse(null));
+        if (chosen != null) {
+          var compressed = compress(bytes, chosen);
+          if (compressed != null) {
+            bytes = compressed;
+            encoding = chosen;
+          }
+        }
+      }
       var content = bytes.length == 0 ? Unpooled.EMPTY_BUFFER : ctx.alloc().buffer(bytes.length);
       owned = content;
       content.writeBytes(bytes);
@@ -1232,8 +1430,18 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
               message.headers().set(name, value);
             }
           });
+      if (encoding != null) {
+        message.headers().set(HttpHeaderNames.CONTENT_ENCODING, encoding);
+        var vary = message.headers().get(HttpHeaderNames.VARY);
+        if (vary == null || vary.isBlank()) {
+          message.headers().set(HttpHeaderNames.VARY, "Accept-Encoding");
+        } else if (!vary.trim().equals("*") && !containsToken(vary, "Accept-Encoding")) {
+          message.headers().set(HttpHeaderNames.VARY, vary + ", Accept-Encoding");
+        }
+      }
       if (!head && response.status() != 204 && response.status() != 304) {
-        HttpUtil.setContentLength(message, response.body().length);
+        // The length is of the bytes actually written, compressed or not.
+        HttpUtil.setContentLength(message, bytes.length);
       } else if (head) {
         // No body bytes follow; the length is the GET representation's, when known.
         var length = headLength(response);
@@ -1262,6 +1470,160 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
         owned.release();
       }
       abort(ctx);
+    }
+  }
+
+  /** Whether this buffered response may be compressed at all. */
+  private static boolean compressible(Exchange exchange, WireResponse response) {
+    int status = response.status();
+    // A partial representation has its own length and range framing; leave it alone.
+    if (status == 204 || status == 304 || status == 206 || status == 416) {
+      return false;
+    }
+    var headers = response.headers();
+    if (header(headers, "Content-Encoding") != null || header(headers, "Content-Range") != null) {
+      return false;
+    }
+    var upgrade = header(exchange.request().headers(), "Upgrade");
+    if (upgrade != null && containsToken(upgrade, "websocket")) {
+      return false;
+    }
+    var type = header(headers, "Content-Type");
+    if (type == null) {
+      return true;
+    }
+    int end = type.indexOf(';');
+    var media = type.substring(0, end < 0 ? type.length() : end).trim().toLowerCase(Locale.ROOT);
+    return !media.startsWith("image/")
+        && !media.startsWith("audio/")
+        && !media.startsWith("video/")
+        && !COMPRESSED_TYPES.contains(media);
+  }
+
+  /**
+   * Chooses a supported coding from {@code Accept-Encoding}. An explicit entry wins over {@code *};
+   * a higher q-value wins over the listener's preference order. No header, or no positive weight,
+   * leaves the response uncompressed rather than producing a 406.
+   */
+  private static String negotiate(String acceptEncoding) {
+    if (acceptEncoding == null || acceptEncoding.isBlank()) {
+      return null;
+    }
+    var weights = new HashMap<String, Double>();
+    double wildcard = -1;
+    for (var field : acceptEncoding.split(",")) {
+      var parts = field.split(";");
+      var name = parts[0].trim().toLowerCase(Locale.ROOT);
+      if (!CODING_TOKEN.matcher(name).matches()) {
+        continue;
+      }
+      double q = 1;
+      for (int i = 1; i < parts.length; i++) {
+        var parameter = parts[i].trim();
+        if (parameter.regionMatches(true, 0, "q=", 0, 2)) {
+          try {
+            q = Double.parseDouble(parameter.substring(2).trim());
+          } catch (NumberFormatException invalid) {
+            q = -1;
+          }
+          if (q < 0 || q > 1 || Double.isNaN(q)) {
+            q = -1;
+          }
+        }
+      }
+      if (q >= 0) {
+        if (name.equals("*")) {
+          wildcard = q;
+        } else {
+          weights.put(name, q);
+        }
+      }
+    }
+    String chosen = null;
+    double best = 0;
+    for (var coding : CODINGS) {
+      double q = weights.getOrDefault(coding, wildcard);
+      if (q > best) {
+        best = q;
+        chosen = coding;
+      }
+    }
+    return chosen;
+  }
+
+  /** Compresses only when the result is smaller than the body; the output can never exceed it. */
+  private static byte[] compress(byte[] body, String coding) {
+    var out = new BoundedOutput(body.length - 1);
+    try {
+      if (coding.equals("gzip")) {
+        try (var stream = new GZIPOutputStream(out)) {
+          stream.write(body);
+        }
+      } else {
+        try (var stream = new DeflaterOutputStream(out)) {
+          stream.write(body);
+        }
+      }
+      return out.bytes();
+    } catch (IOException | BoundedOutput.TooLarge notWorthIt) {
+      return null;
+    }
+  }
+
+  private static boolean containsToken(String value, String expected) {
+    for (var part : value.split(",")) {
+      if (part.trim().equalsIgnoreCase(expected)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String header(Map<String, String> headers, String name) {
+    for (var entry : headers.entrySet()) {
+      if (entry.getKey().equalsIgnoreCase(name)) {
+        return entry.getValue();
+      }
+    }
+    return null;
+  }
+
+  /** Output that stops compression as soon as it cannot beat the original body size. */
+  private static final class BoundedOutput extends OutputStream {
+    private final byte[] bytes;
+    private int length;
+
+    BoundedOutput(int limit) {
+      bytes = new byte[Math.max(0, limit)];
+    }
+
+    @Override
+    public void write(int value) {
+      if (length == bytes.length) {
+        throw new TooLarge();
+      }
+      bytes[length++] = (byte) value;
+    }
+
+    @Override
+    public void write(byte[] source, int offset, int count) {
+      if (count > bytes.length - length) {
+        throw new TooLarge();
+      }
+      System.arraycopy(source, offset, bytes, length, count);
+      length += count;
+    }
+
+    byte[] bytes() {
+      return Arrays.copyOf(bytes, length);
+    }
+
+    static final class TooLarge extends RuntimeException {
+      private static final long serialVersionUID = 1L;
+
+      TooLarge() {
+        super(null, null, false, false);
+      }
     }
   }
 

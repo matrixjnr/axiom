@@ -1231,6 +1231,8 @@ public interface com.jsgalactic.axiom.http.spi.HttpTransportProvider {
 }
 
 public final class com.jsgalactic.axiom.lifecycle.ListenerOptions {
+  public boolean compressionEnabled();
+    descriptor: ()Z
   public boolean http2Enabled();
     descriptor: ()Z
   public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder toBuilder();
@@ -1290,6 +1292,8 @@ public final class com.jsgalactic.axiom.lifecycle.ListenerOptions {
 public static final class com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder {
   public com.jsgalactic.axiom.lifecycle.ListenerOptions build();
     descriptor: ()Lcom/jsgalactic/axiom/lifecycle/ListenerOptions;
+  public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder compression(boolean);
+    descriptor: (Z)Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
   public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder handshakeTimeout(java.time.Duration);
     descriptor: (Ljava/time/Duration;)Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
   public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder headTimeout(java.time.Duration);

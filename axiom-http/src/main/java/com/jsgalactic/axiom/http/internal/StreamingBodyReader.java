@@ -6,6 +6,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import java.io.IOException;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -40,11 +41,20 @@ final class StreamingBodyReader implements BodyReader {
     int length = content.readableBytes();
     byte[] bytes = new byte[length];
     content.readBytes(bytes);
+    return accept(bytes, 0, length);
+  }
+
+  /**
+   * Queues decoded bytes, which need their own copy because the decompressor reuses its buffer;
+   * false when the listener's budget cannot take them.
+   */
+  boolean accept(byte[] bytes, int offset, int length) {
     if (!reservation.grow(length)) {
       return false;
     }
+    var copy = Arrays.copyOfRange(bytes, offset, offset + length);
     synchronized (this) {
-      chunks.addLast(bytes);
+      chunks.addLast(copy);
       queued += length;
       received += length;
       if (queued > HIGH_WATER) {

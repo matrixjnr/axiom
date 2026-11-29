@@ -45,6 +45,7 @@ public final class ListenerOptions {
   private final Duration handshakeTimeout;
   private final TlsOptions tls;
   private final boolean http2;
+  private final boolean compression;
   private final int maxDiscardedInput;
   private final int maxConnections;
   private final int maxLingeringConnections;
@@ -69,6 +70,7 @@ public final class ListenerOptions {
     handshakeTimeout = b.handshakeTimeout;
     tls = b.tls;
     http2 = b.http2;
+    compression = b.compression;
     maxDiscardedInput = b.maxDiscardedInput;
     maxConnections = b.maxConnections;
     maxLingeringConnections = b.maxLingeringConnections;
@@ -116,6 +118,7 @@ public final class ListenerOptions {
     b.handshakeTimeout = handshakeTimeout;
     b.tls = tls;
     b.http2 = http2;
+    b.compression = compression;
     b.maxDiscardedInput = maxDiscardedInput;
     b.maxConnections = maxConnections;
     b.maxLingeringConnections = maxLingeringConnections;
@@ -199,6 +202,14 @@ public final class ListenerOptions {
    */
   public boolean http2Enabled() {
     return http2;
+  }
+
+  /**
+   * @return whether the listener decodes compressed request bodies and compresses eligible response
+   *     bodies; false unless the builder opted in
+   */
+  public boolean compressionEnabled() {
+    return compression;
   }
 
   /**
@@ -302,6 +313,8 @@ public final class ListenerOptions {
         + tls
         + ", http2="
         + http2
+        + ", compression="
+        + compression
         + ", maxDiscardedInput="
         + maxDiscardedInput
         + ", maxConnections="
@@ -340,6 +353,7 @@ public final class ListenerOptions {
     private Duration handshakeTimeout = Duration.ofSeconds(10);
     private TlsOptions tls;
     private boolean http2;
+    private boolean compression;
     private int maxDiscardedInput = 16 * 1024 * 1024;
     private int maxConnections = 128;
     private int maxLingeringConnections = 32;
@@ -517,6 +531,26 @@ public final class ListenerOptions {
      */
     public Builder http2(boolean enabled) {
       http2 = enabled;
+      return this;
+    }
+
+    /**
+     * Decodes gzip and deflate request bodies and compresses eligible response bodies on this
+     * listener. Off by default, so a listener that does not opt in behaves exactly as before.
+     *
+     * <p>This is a transport choice only: no application API or dependency changes. Request bodies
+     * are decoded before the handler sees them and are bounded by {@link
+     * #maxInFlightBodyBytes(long)} and the application's body limit after decoding as well as on
+     * the wire. Only one coding is decoded. Response compression is negotiated per request from
+     * {@code Accept-Encoding}, applies only to buffered responses above a small size, and never
+     * changes a HEAD, streamed, partial or WebSocket upgrade response. An in-memory {@code
+     * TestClient} stays uncompressed regardless of this setting.
+     *
+     * @param enabled true to enable request decompression and response compression
+     * @return this builder
+     */
+    public Builder compression(boolean enabled) {
+      compression = enabled;
       return this;
     }
 

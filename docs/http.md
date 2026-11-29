@@ -170,16 +170,21 @@ section 431; an
 400. These close the connection.
 
 `Transfer-Encoding` follows a fixed contract (details in [request bodies](bodies.md#limits)).
-Only `chunked` is supported. One field line whose last coding is `chunked` but that applies
-another coding first (`gzip, chunked`) is answered **501**: its framing is unambiguous and
-the coding is merely unsupported, which is the case RFC 9112 section 6.1 says a server
-should answer with 501. A list whose last coding is not `chunked` is **400**, as RFC 9112
-section 6.3 requires, because the body length cannot be determined. More than one
-Transfer-Encoding field line is **400** even when the combined list would be acceptable:
-the RFC allows combining the lines, but intermediaries disagree about how, which is a
-classic request-smuggling vector, so the listener refuses rather than picks a reading.
-Both answers close the connection and nothing sent after the rejected head is parsed or
-executed, whether the request arrives alone or pipelined behind others.
+Only `chunked` is supported, except on a listener that opted into
+[compression](#compression): there a single `gzip` or `deflate` coding before `chunked`
+(`gzip, chunked`) is decoded and the request succeeds. Without that opt-in, one field line
+whose last coding is `chunked` but that applies another coding first (`gzip, chunked`) is
+answered **501**: its framing is unambiguous and the coding is merely unsupported, which
+is the case RFC 9112 section 6.1 says a server should answer with 501. On a compression
+listener, an unknown coding still gets 501, while more than one content coding or a
+repeated one gets **400**, because at most one coding is decoded. A list whose last coding
+is not `chunked` is **400**, as RFC 9112 section 6.3 requires, because the body length
+cannot be determined. More than one Transfer-Encoding field line is **400** even when the
+combined list would be acceptable: the RFC allows combining the lines, but intermediaries
+disagree about how, which is a classic request-smuggling vector, so the listener refuses
+rather than picks a reading. All of these close the connection and nothing sent after the
+rejected head is parsed or executed, whether the request arrives alone or pipelined behind
+others.
 
 Closing right after a response could destroy it: if the client is still sending
 (the rest of a rejected body, or further pipelined requests), unread input makes the
@@ -388,7 +393,9 @@ remains is answered 503 and its connection closes, instead of the listener holdi
 `128 × 3 × L`; see [request bodies](bodies.md#memory-per-connection). A streaming route holds only
 the bytes its reader has not consumed, pauses channel reads at 64 KiB and resumes below 16 KiB,
 and charges those queued bytes to the same budget. Body bytes are copied out of network buffers as
-they arrive, so no Netty buffer is retained across reads.
+they arrive, so no Netty buffer is retained across reads. With
+[compression](#compression) enabled, both wire and decoded bytes are checked against these
+limits and the decoded bytes are what the listener reserves and the handler receives.
 Response bodies are limited to 1 MiB of encoded bytes (a `String` counts its UTF-8
 bytes) and response headers to 8 KiB, counted as name, value and four characters
 per field; header values must be Latin-1. Other responses produce 500. The listener
@@ -470,6 +477,50 @@ running streams finish, and closes the connection when the last one ends, within
 `TestClient` stays in memory and HTTP/1-shaped; it does not simulate h2c or ALPN. Use a real
 listener for wire-level HTTP/2 tests.
 
+## Compression
+
+```java
+var options = ListenerOptions.builder().compression(true).build();
+var server = app.listen(new InetSocketAddress("0.0.0.0", 8080), options);
+```
+
+Compression is **off by default** and is a transport choice only. With `compression(true)`,
+a listener decodes one gzip or deflate request coding and may compress a response. No new
+dependency enters `axiom-core`, no public transport type is added, and an in-memory
+`TestClient` stays uncompressed and HTTP/1-shaped regardless of the option.
+
+**Requests.** `Content-Encoding: gzip` or `deflate` is decoded before the handler runs; the
+handler sees decoded bytes and no `Content-Encoding`. A single `gzip` or `deflate` transfer
+coding before `chunked` is decoded as well, and the handler sees plain `Transfer-Encoding:
+chunked`. Other codings receive **415**, several codings (including duplicates, or a coding
+both in `Content-Encoding` and `Transfer-Encoding`) receive **415** for content codings and
+**400** for transfer codings, and an unknown transfer coding keeps the previous **501**.
+At most one coding is ever decoded. Malformed or truncated compressed bodies receive **400**.
+
+**Responses.** `Accept-Encoding` is parsed with q-values; an explicit entry wins over `*` and
+a higher q-value wins over the listener's gzip-then-deflate preference. A coding with `q=0`
+is not used. No header, no acceptable coding, or a body below 512 bytes leaves the response
+uncompressed; a compressed result that is not smaller than the original is also sent
+verbatim. Compressed responses carry `Content-Encoding`, `Vary: Accept-Encoding` and a
+`Content-Length` for the bytes actually on the wire. `Vary` is appended to any value the
+application set, unless it is `*`. A response that already has a `Content-Encoding`, an
+already-compressed media type (`gzip`/`zip`/font formats, `image/`, `audio/`, `video/`), a
+`Content-Range`, or status 204, 304, 206 or 416 is never compressed. HEAD responses,
+streamed responses of unknown length, and WebSocket upgrade responses are never compressed.
+An application that needs a different policy can compress in a handler and set
+`Content-Encoding` itself; the listener will not compress that response again.
+
+**Bounds and security.** Both the wire length and the decoded length of a request body are
+checked against `app.maxRequestBody` and the listener's `maxInFlightBodyBytes`; a body that
+expands past either limit receives **413** as soon as the limit is reached, before a large
+decoded array is allocated. Decoding uses a fixed 8 KiB scratch buffer and a gzip header
+bounded to 64 KiB, and adds only the decoded bytes to the listener's reservation. A gzip
+member's CRC and length are verified. A compressed request therefore cannot turn a small
+upload into a large allocation, and a peer that sends a truncated or trailing-coded stream
+gets an opaque problem response. Compression is CPU work on the channel's I/O threads;
+enable it where the bandwidth saving is worth that cost, and keep the response body limit in
+mind when compressing highly compressible data.
+
 ## Listener options
 
 Transport limits and timeouts are set per listener with an immutable `ListenerOptions`,
@@ -501,6 +552,7 @@ var server = app.listen(new InetSocketAddress("0.0.0.0", 8080), options);
 | `handshakeTimeout` | 10 s | 1 ms to 1 day | Time a new connection may take to finish its TLS handshake; applies only with `tls` |
 | `tls` | none (plain HTTP) | a `TlsOptions` | Serves HTTPS with the given certificate, protocols and client-authentication settings; validated at startup, see [TLS](tls.md) |
 | `http2` | `false` | `true` or `false` | Accepts HTTP/2 in addition to HTTP/1.x: `h2` through ALPN with TLS, h2c prior knowledge in cleartext; see [HTTP/2](#http2) |
+| `compression` | `false` | `true` or `false` | Decodes one gzip/deflate request coding and compresses eligible responses; bounded by the body limits; see [compression](#compression) |
 | `maxDiscardedInput` | 16 MiB | 0 to 1 GiB | Bytes discarded unread after an error or last response before the connection closes |
 | `maxConnections` | 128 | 1 to 1,000,000 | Open connections per listener |
 | `maxLingeringConnections` | 32 | 0 to 1,000,000 | Lingering connections that stop counting against `maxConnections`; zero keeps them on their regular slots |
