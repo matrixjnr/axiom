@@ -13,6 +13,7 @@ import com.jsgalactic.axiom.http.Request;
 import com.jsgalactic.axiom.http.Response;
 import com.jsgalactic.axiom.lifecycle.ListenerOptions;
 import com.jsgalactic.axiom.lifecycle.Server;
+import com.jsgalactic.axiom.observability.Health;
 import com.jsgalactic.axiom.observability.Metrics;
 import com.jsgalactic.axiom.routing.Route;
 import com.jsgalactic.axiom.routing.RouteDoc;
@@ -528,6 +529,49 @@ public interface Application extends RouteGroup, AutoCloseable {
    * @throws IllegalStateException if closed or no unique transport provider is installed
    */
   Server listen(InetSocketAddress address, ListenerOptions options) throws IOException;
+
+  /**
+   * Opts in to a separate management listener, before startup. Off by default: an application that
+   * never calls this keeps a single listener and no diagnostics port. The listener is bound lazily
+   * with the first {@link #listen} call, not by this method.
+   *
+   * <p>The management listener serves only the health probes of {@link Health} instances built for
+   * this application and a Prometheus text scrape of {@link #metrics()}. It runs no application
+   * routes, middleware or user handlers. It is owned by this application: closing one application
+   * listener leaves it running, while closing the application closes it too. Use a loopback or
+   * private address; a wildcard bind needs {@link ManagementOptions.Builder#allowWildcardBind}.
+   *
+   * @param options immutable management settings
+   * @return this application
+   * @throws IllegalArgumentException if the options are invalid
+   * @throws IllegalStateException if configuration has ended
+   */
+  Application management(ManagementOptions options);
+
+  /**
+   * @return the configured management settings, or empty when the listener is off
+   */
+  Optional<ManagementOptions> management();
+
+  /**
+   * Returns the bound management listener, if one has started. Its address is useful when {@link
+   * ManagementOptions#port()} is zero.
+   *
+   * @return the application-owned management listener, or empty
+   */
+  Optional<Server> managementServer();
+
+  /**
+   * Framework hook used by {@link Health} to make its probes available on the management listener.
+   * Applications do not call this; building a {@code Health} for this application registers it
+   * automatically. At most {@link ManagementOptions#MAX_HEALTH} instances are kept, so diagnostics
+   * cannot grow without bound.
+   *
+   * @param health a health service built for this application
+   * @return this application
+   * @throws IllegalStateException if the application is closed or too many are registered
+   */
+  Application managementHealth(Health health);
 
   /**
    * Executes a request synchronously on the calling thread with a fresh context. Selects the most

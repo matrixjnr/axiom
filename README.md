@@ -181,6 +181,10 @@ tests; `checkReadmeSnippets` fails when the README and the source differ.
   unready while draining; a strictly parsed W3C `traceparent` on the context; and opt-in adapters
   for OpenTelemetry SERVER spans and instruments and for Micrometer registries
   ([observability](docs/observability.md)).
+- **Management listener (opt-in)**: a second application-owned port for health probes and a
+  bounded Prometheus scrape, with no application routes, middleware or handlers; loopback by
+  default, wildcard binds refused unless explicitly allowed, and closed with the application
+  ([observability](docs/observability.md#management-listener)).
 - **Secure path handling**: raw paths with dot or empty segments, backslashes or encoded
   separators are rejected with 400, never normalized ([routing](docs/routing.md#raw-paths-and-ownership)).
 - **GraphQL (opt-in)**: `axiom-graphql` adapts an application-owned graphql-java runtime to a
@@ -337,7 +341,9 @@ app.get("/metrics", PrometheusText.handler(registry), security.hasRole("ops"));
 ```
 
 Tags are route templates and status classes, never raw paths or user input. **Do not expose
-`/metrics` or the health routes publicly without authentication.** See
+`/metrics` or the health routes publicly without authentication.** Opt in to
+`app.management(ManagementOptions.of(9090))` to serve health and a bounded metrics scrape on a
+separate loopback listener instead, with no application routes or middleware on that port. See
 [observability](docs/observability.md).
 
 ## gRPC

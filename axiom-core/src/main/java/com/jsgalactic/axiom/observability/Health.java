@@ -351,6 +351,8 @@ public final class Health {
     this.clock = builder.clock;
     try {
       this.application.onDrain(this::beginDrain);
+      // The management listener, when opted into, exposes these same probes without middleware.
+      this.application.managementHealth(this);
     } catch (IllegalStateException closed) {
       /* A closed application is never ready anyway. */
     }

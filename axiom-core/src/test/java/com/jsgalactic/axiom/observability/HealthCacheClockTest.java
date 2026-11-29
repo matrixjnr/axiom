@@ -20,7 +20,7 @@ class HealthCacheClockTest {
             (proxy, method, args) ->
                 switch (method.getName()) {
                   case "state" -> Application.State.RUNNING;
-                  case "onDrain" -> proxy;
+                  case "onDrain", "managementHealth" -> proxy;
                   default -> throw new UnsupportedOperationException(method.getName());
                 });
   }

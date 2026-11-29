@@ -249,6 +249,67 @@ are logged, never sent.
   `closeOnJvmShutdown`, or when closing from your own code, call `beginDrain()` yourself and wait
   before `close()`; closing a single listener does not drain the application's other listeners.
 
+## Management listener
+
+Diagnostics do not have to share the application port. Calling
+`Application.management(ManagementOptions)` before startup opts in to a **second,
+application-owned listener** dedicated to health probes and a metrics scrape. Nothing
+is bound by that call: the listener starts lazily with the first `listen` call, and an
+application that never opts in keeps exactly one listener.
+
+```java
+var registry = MetricsRegistry.create();                 // axiom-metrics
+var app = Axiom.create()
+        .metrics(registry)
+        .management(ManagementOptions.builder().host("127.0.0.1").port(9090).build());
+var health = Health.builder(app)
+        .readiness("database", () -> pool.isValid(1))
+        .build();
+var server = app.listen(new InetSocketAddress("0.0.0.0", 8080));
+var management = app.managementServer().orElseThrow();   // bound address; useful with port 0
+```
+
+Building a `Health` for the application registers its probes with the management
+listener automatically. No middleware is passed there: even a `health.register(app,
+security.hasRole("ops"))` on the application port leaves the management port free of
+authentication, and application routes, global middleware and user handlers never run
+on it. The listener answers, with `Cache-Control: no-store`:
+
+| Path | Answer |
+| --- | --- |
+| `/health/startup`, `/health/live`, `/health/liveness` | `200 {"status":"UP"}` or `503 {"status":"DOWN"}` |
+| `/health/ready`, `/health/readiness` | the same, DOWN while draining or before the application is `RUNNING` |
+| `/metrics` | Prometheus text exposition, `text/plain; version=0.0.4; charset=utf-8` |
+
+The health responses are deliberately opaque: only an aggregate status, never check
+names or failure reasons. Multiple `Health` instances are combined so that one DOWN
+probe makes the answer DOWN; at most `ManagementOptions.MAX_HEALTH` are kept. The
+paths exist when at least one `Health` was built before the first listen. The scrape
+calls `Metrics.prometheusText()` on every request; `MetricsRegistry` implements it with
+`PrometheusText.render(this)`, so the text is always the application's current metrics.
+An implementation without a text form (including `Metrics.NOOP`, the OTel and the
+Micrometer adapters) serves an empty 200; add your own exporter if you need text from
+those. The runtime truncates the text at `maxResponseBytes` and refuses request bodies
+above `maxRequestBody` (64 KiB each by default), so the endpoint stays small.
+
+**Bind and exposure.** The default host is `127.0.0.1`. A wildcard address such as
+`0.0.0.0` or `::` is refused at startup unless `allowWildcardBind(true)` is set
+explicitly; a non-private address logs a warning. Prefer a loopback or private address
+and restrict the port to your monitoring network: there is no authentication middleware
+on this listener by design. `tls(true)` serves HTTPS with the TLS material of the first
+application listener, which must itself have TLS configured. The listener reuses the
+application's request deadline, admission policy, stream bound and metrics.
+
+**Lifecycle and bounds.** It is owned by the application like any other listener:
+closing one application listener leaves it serving, while `app.close()` or the JVM
+shutdown hook closes it with the application. Its transport settings are fixed —
+`management` as the metrics listener name, two I/O threads, 32 connections, 4 KiB of
+headers, a 1 KiB request line and a two-second shutdown grace — so it cannot be turned
+into an unbounded diagnostic surface. A failed bind closes the listeners already bound
+for that `listen` call and leaves none behind. `TestClient` is in-memory and has no
+management port; test this listener over a real socket. See
+[HTTP listeners](http.md#management-listener) for ownership details.
+
 ## Trace context
 
 `ctx.traceContext()` returns the caller's `traceparent` as a `TraceContext` (`traceId`,
