@@ -1,6 +1,8 @@
 package com.jsgalactic.axiom.application;
 
+import com.jsgalactic.axiom.lifecycle.TlsOptions;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Opt-in settings for a separate management listener, passed to {@link
@@ -10,7 +12,8 @@ import java.util.Objects;
  *
  * <p>The listener serves only health probes and a metrics scrape. It never runs application routes,
  * middleware or user handlers. The defaults bind the loopback address, refuse a wildcard bind, use
- * plain HTTP and bound both request bodies and response text. Instances are immutable.
+ * plain HTTP and bound both request bodies and response text. HTTPS can reuse the application
+ * listener's certificate or use one configured only for management. Instances are immutable.
  */
 public final class ManagementOptions {
   /** Loopback host used when none is set. */
@@ -33,6 +36,7 @@ public final class ManagementOptions {
   private final String host;
   private final int port;
   private final boolean tls;
+  private final TlsOptions tlsOptions;
   private final boolean allowWildcardBind;
   private final int maxRequestBody;
   private final int maxResponseBytes;
@@ -41,6 +45,7 @@ public final class ManagementOptions {
     host = b.host;
     port = b.port;
     tls = b.tls;
+    tlsOptions = b.tlsOptions;
     allowWildcardBind = b.allowWildcardBind;
     maxRequestBody = b.maxRequestBody;
     maxResponseBytes = b.maxResponseBytes;
@@ -76,6 +81,7 @@ public final class ManagementOptions {
     b.host = host;
     b.port = port;
     b.tls = tls;
+    b.tlsOptions = tlsOptions;
     b.allowWildcardBind = allowWildcardBind;
     b.maxRequestBody = maxRequestBody;
     b.maxResponseBytes = maxResponseBytes;
@@ -101,6 +107,16 @@ public final class ManagementOptions {
    */
   public boolean tls() {
     return tls;
+  }
+
+  /**
+   * Returns an explicit certificate for the management listener, when one was set. It replaces the
+   * application listener's material even when {@link #tls()} is also set.
+   *
+   * @return the management listener's own TLS settings, or empty to reuse the application's
+   */
+  public Optional<TlsOptions> tlsOptions() {
+    return Optional.ofNullable(tlsOptions);
   }
 
   /**
@@ -133,6 +149,8 @@ public final class ManagementOptions {
         + port
         + ", tls="
         + tls
+        + ", tlsOptions="
+        + (tlsOptions == null ? "reuse" : "explicit")
         + ", allowWildcardBind="
         + allowWildcardBind
         + ", maxRequestBody="
@@ -150,6 +168,7 @@ public final class ManagementOptions {
     private String host = DEFAULT_HOST;
     private int port;
     private boolean tls;
+    private TlsOptions tlsOptions;
     private boolean allowWildcardBind;
     private int maxRequestBody = MAX_BODY_BYTES;
     private int maxResponseBytes = MAX_RESPONSE_BYTES;
@@ -189,13 +208,27 @@ public final class ManagementOptions {
 
     /**
      * Serves HTTPS instead of HTTP, reusing the TLS material of the first application listener. The
-     * application listener must itself have TLS configured. Off by default.
+     * application listener must itself have TLS configured unless {@link #tls(TlsOptions)} also
+     * supplies a certificate. Off by default.
      *
      * @param enabled true to reuse the application listener's TLS material
      * @return this builder
      */
     public Builder tls(boolean enabled) {
       tls = enabled;
+      return this;
+    }
+
+    /**
+     * Serves HTTPS with a certificate distinct from the application listener's. Setting a
+     * certificate also enables TLS, so calling {@link #tls(boolean)} is unnecessary; when both are
+     * set, these options win. The material is validated when the management listener starts.
+     *
+     * @param options the management listener's TLS settings; null clears an earlier value
+     * @return this builder
+     */
+    public Builder tls(TlsOptions options) {
+      tlsOptions = options;
       return this;
     }
 

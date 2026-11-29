@@ -9,6 +9,7 @@ import com.jsgalactic.axiom.http.HttpPreconditions;
 import com.jsgalactic.axiom.http.InvalidRequestPathException;
 import com.jsgalactic.axiom.http.Request;
 import com.jsgalactic.axiom.http.StaticFiles;
+import com.jsgalactic.axiom.http.StreamAbortedException;
 import com.jsgalactic.axiom.lifecycle.Server;
 import com.jsgalactic.axiom.test.TestClient;
 import java.io.ByteArrayOutputStream;
@@ -23,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -131,8 +133,16 @@ class StaticFilesIntegrationTest {
       var cancelled = client.stream(get("/files/huge.txt"));
       assertThat(cancelled.next().orElseThrow()).hasSize(16 * 1024);
       cancelled.close();
+      // Which side wins the race is timing-dependent: the client's close may cancel the future,
+      // or the server may first observe the disconnect and abort the stream. Both are honest
+      // endings; neither may complete the stream successfully.
       assertThatThrownBy(() -> cancelled.completion().join())
-          .isInstanceOf(CancellationException.class);
+          .satisfiesAnyOf(
+              failure -> assertThat(failure).isInstanceOf(CancellationException.class),
+              failure ->
+                  assertThat(failure)
+                      .isInstanceOf(CompletionException.class)
+                      .hasCauseInstanceOf(StreamAbortedException.class));
     }
   }
 

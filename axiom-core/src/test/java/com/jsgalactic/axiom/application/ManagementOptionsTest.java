@@ -3,6 +3,8 @@ package com.jsgalactic.axiom.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.jsgalactic.axiom.lifecycle.TlsOptions;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 
 class ManagementOptionsTest {
@@ -12,13 +14,14 @@ class ManagementOptionsTest {
     assertThat(options.host()).isEqualTo("127.0.0.1");
     assertThat(options.port()).isZero();
     assertThat(options.tls()).isFalse();
+    assertThat(options.tlsOptions()).isEmpty();
     assertThat(options.allowWildcardBind()).isFalse();
     assertThat(options.maxRequestBody()).isEqualTo(ManagementOptions.MAX_BODY_BYTES);
     assertThat(options.maxResponseBytes()).isEqualTo(ManagementOptions.MAX_RESPONSE_BYTES);
     assertThat(options)
         .hasToString(
-            "ManagementOptions[host=127.0.0.1, port=0, tls=false, allowWildcardBind=false,"
-                + " maxRequestBody=65536, maxResponseBytes=65536]");
+            "ManagementOptions[host=127.0.0.1, port=0, tls=false, tlsOptions=reuse,"
+                + " allowWildcardBind=false, maxRequestBody=65536, maxResponseBytes=65536]");
   }
 
   @Test
@@ -62,5 +65,20 @@ class ManagementOptionsTest {
     assertThat(copy.allowWildcardBind()).isTrue();
     assertThat(copy.maxRequestBody()).isEqualTo(1024);
     assertThat(copy.maxResponseBytes()).isEqualTo(2048);
+  }
+
+  @Test
+  void explicitTlsOptionsAreCopiedAndWinOverReuse() {
+    var tls = TlsOptions.pem(Path.of("mgmt-chain.pem"), Path.of("mgmt-key.pem"));
+    var options = ManagementOptions.builder().tls(true).tls(tls).build();
+    assertThat(options.tls()).isTrue();
+    assertThat(options.tlsOptions()).contains(tls);
+    assertThat(options)
+        .hasToString(
+            "ManagementOptions[host=127.0.0.1, port=0, tls=true, tlsOptions=explicit,"
+                + " allowWildcardBind=false, maxRequestBody=65536, maxResponseBytes=65536]");
+    var copy = options.toBuilder().build();
+    assertThat(copy.tlsOptions()).contains(tls);
+    assertThat(options.toBuilder().tls((TlsOptions) null).build().tlsOptions()).isEmpty();
   }
 }
