@@ -39,11 +39,13 @@ automatically; add it to `axiom-bom` as well.
    `ORG_GRADLE_PROJECT_signingInMemoryKey` (armored private key),
    `ORG_GRADLE_PROJECT_signingInMemoryKeyId` (optional) and
    `ORG_GRADLE_PROJECT_signingInMemoryKeyPassword`.
-4. Generate a Central user token in the Portal account and add its two parts to the
-   protected `release` environment as `CENTRAL_TOKEN_USERNAME` and
-   `CENTRAL_TOKEN_PASSWORD`. The workflow base64-encodes `username:password` into the
-   Portal API `Bearer` header; no `settings.xml` is needed because publishing is done
-   by Gradle and curl.
+4. Add the Sonatype Portal credentials to the protected `release` environment as
+   `CENTRAL_USERNAME` and `CENTRAL_PASSWORD`. A generated user token is simply a
+   username/password pair; account credentials use the same mechanism. The workflow
+   base64-encodes `username:password` into the Portal API `Bearer` header, so no
+   `settings.xml` is needed: publishing is done by Gradle and curl. If the Portal
+   rejects account credentials, generate a user token from the Account page and use
+   that pair instead.
 5. The release workflow uses the Central Publisher Portal bundle API. `./gradlew
    publishReleaseRepository` writes a signed Maven layout to
    `build/release-repository`; the workflow adds `.md5` and `.sha1` files for every
@@ -88,7 +90,7 @@ an upload needs an explicit approval.
    SNAPSHOT, runs `check` and `compatibilityTest`, and uploads the unsigned Maven
    repository as a workflow artifact.
 7. The protected `release` environment must contain the signing key secrets from
-   step 3, the Central token secrets from step 4, and required reviewers. Pushing the
+   step 3, the Central credential secrets from step 4, and required reviewers. Pushing the
    tag runs the `publish` job: it builds the signed repository, adds checksums, zips
    the bundle, uploads it with `USER_MANAGED` and records the deployment ID and bundle
    as workflow artifacts. No POM placeholder or missing key can pass the Gradle guard.
