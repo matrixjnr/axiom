@@ -300,8 +300,11 @@ above `maxRequestBody` (64 KiB each by default), so the endpoint stays small.
 explicitly; a non-private address logs a warning. Prefer a loopback or private address
 and restrict the port to your monitoring network: there is no authentication middleware
 on this listener by design. `tls(true)` serves HTTPS with the TLS material of the first
-application listener, which must itself have TLS configured. The listener reuses the
-application's request deadline, admission policy, stream bound and metrics.
+application listener, which must itself have TLS configured. To secure diagnostics
+independently, pass `TlsOptions` to `ManagementOptions.Builder.tls(...)`; that certificate,
+protocol set and client-authentication policy are used instead of the application's, and
+the application listener may then serve plain HTTP. The listener reuses the application's
+request deadline, admission policy, stream bound and metrics.
 
 **Lifecycle and bounds.** It is owned by the application like any other listener:
 closing one application listener leaves it serving, while `app.close()` or the JVM

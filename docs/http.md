@@ -101,7 +101,10 @@ Binding is loopback by default: a wildcard address is refused unless
 `allowWildcardBind(true)` is set, and a non-private address is logged as a warning.
 Because there is no authentication on this port, keep it on a loopback or private
 network; `tls(true)` reuses the first application listener's TLS material and requires
-that listener to have TLS configured. Request bodies and response text are bounded
+that listener to have TLS configured. For a different certificate, management ACL or
+client-authentication policy, pass `TlsOptions` to `tls(...)`: that material is used
+instead of the application's, and a plain application listener is then allowed. Request
+bodies and response text are bounded
 (64 KiB by default), and the listener uses fixed, small transport limits. See
 [observability](observability.md#management-listener) for the probe and scrape contract.
 

@@ -324,7 +324,10 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
             .maxHeaderBytes(4096)
             .maxDiscardedInput(64 * 1024)
             .shutdownGrace(Duration.ofSeconds(2));
-    if (management.tls()) {
+    var explicit = management.tlsOptions();
+    if (explicit.isPresent()) {
+      builder.tls(explicit.get());
+    } else if (management.tls()) {
       var tls =
           applicationOptions
               .tls()
