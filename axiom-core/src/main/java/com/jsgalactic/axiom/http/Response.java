@@ -198,8 +198,14 @@ public final class Response {
     return new Response(status, streaming, Map.of()).withHeader("Content-Type", contentType);
   }
 
-  /** Returns the known total length of a sliced stream, or null for any other response. */
-  Long representationLength() {
+  /**
+   * Returns the known total length of a sliced stream, or null for any other response. A transport
+   * may use this to decide whether a stream can be compressed without buffering it; applications
+   * can use it to describe the representation they are about to write.
+   *
+   * @return the total representation length in bytes, or null when it is not known
+   */
+  public Long representationLength() {
     return body instanceof Streaming stream ? stream.length : null;
   }
 

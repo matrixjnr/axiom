@@ -1073,6 +1073,8 @@ public final class com.jsgalactic.axiom.http.Response {
     descriptor: ()I
   public int status();
     descriptor: ()I
+  public java.lang.Long representationLength();
+    descriptor: ()Ljava/lang/Long;
   public java.lang.Object body();
     descriptor: ()Ljava/lang/Object;
   public java.lang.String toString();

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jsgalactic.axiom.http.HttpPreconditions;
 import com.jsgalactic.axiom.http.Response;
+import com.jsgalactic.axiom.http.StaticFiles;
 import com.jsgalactic.axiom.lifecycle.ListenerOptions;
 import com.jsgalactic.axiom.lifecycle.Server;
 import com.jsgalactic.axiom.websocket.WebSocketHandler;
@@ -13,18 +14,23 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.InflaterInputStream;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Compression over real sockets. Every client reads the wire bytes without help from HttpClient.
  */
 @Tag("integration")
 class HttpCompressionLiveTest {
+  @TempDir Path directory;
+
   private static final InetSocketAddress LOOPBACK = new InetSocketAddress("127.0.0.1", 0);
   private static final String TEXT = "hello compression";
   private static final String BODY = "compressible response body. ".repeat(100);
@@ -274,6 +280,60 @@ class HttpCompressionLiveTest {
         wire.frame(true, 1, "hello".getBytes(StandardCharsets.UTF_8));
         assertThat(wire.read().text()).isEqualTo("hello");
       }
+    }
+  }
+
+  @Test
+  void compressesKnownLengthStreamsWithCorrectFraming() throws Exception {
+    Files.writeString(directory.resolve("big.txt"), LEVEL_BODY, StandardCharsets.UTF_8);
+    try (var fixture = new Fixture()) {
+      var probe = new Probe();
+      fixture.app.metrics(probe);
+      fixture.app.use(HttpPreconditions.conditional());
+      fixture.app.get("/assets/*path", StaticFiles.directory(directory).build());
+      var server = compressed(fixture);
+      try (var wire = new Wire(server)) {
+        wire.write("GET /assets/big.txt HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n");
+        var head = wire.head();
+        assertThat(head.status()).isEqualTo(200);
+        assertThat(head.headers())
+            .containsEntry("content-encoding", "gzip")
+            .containsEntry("vary", "Accept-Encoding")
+            .containsEntry("transfer-encoding", "chunked");
+        byte[] compressed = wire.chunkedBody();
+        assertThat(new String(ungzip(compressed), StandardCharsets.UTF_8)).isEqualTo(LEVEL_BODY);
+        assertThat(compressed.length).isLessThan(LEVEL_BODY.length());
+      }
+      try (var wire = new Wire(server)) {
+        wire.write("GET /assets/big.txt HTTP/1.1\r\nHost: a\r\nAccept-Encoding: deflate\r\n\r\n");
+        assertThat(wire.head().headers()).containsEntry("content-encoding", "deflate");
+        assertThat(new String(undeflate(wire.chunkedBody()), StandardCharsets.UTF_8))
+            .isEqualTo(LEVEL_BODY);
+      }
+      try (var wire = new Wire(server)) {
+        wire.write("GET /assets/big.txt HTTP/1.1\r\nHost: a\r\n\r\n");
+        assertThat(wire.head().headers()).doesNotContainKey("content-encoding");
+        assertThat(new String(wire.chunkedBody(), StandardCharsets.UTF_8)).isEqualTo(LEVEL_BODY);
+      }
+      try (var wire = new Wire(server)) {
+        wire.write(
+            "GET /assets/big.txt HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n"
+                + "Range: bytes=0-9\r\n\r\n");
+        var head = wire.head();
+        assertThat(head.status()).isEqualTo(206);
+        assertThat(head.headers()).doesNotContainKey("content-encoding");
+        assertThat(new String(wire.chunkedBody(), StandardCharsets.UTF_8))
+            .isEqualTo(LEVEL_BODY.substring(0, 10));
+      }
+      probe.await(
+          value -> value > 0,
+          ListenerMetrics.COMPRESSION_RESPONSES,
+          "listener",
+          "default",
+          "coding",
+          "gzip",
+          "outcome",
+          "compressed");
     }
   }
 

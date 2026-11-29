@@ -1476,12 +1476,7 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
           });
       if (encoding != null) {
         message.headers().set(HttpHeaderNames.CONTENT_ENCODING, encoding);
-        var vary = message.headers().get(HttpHeaderNames.VARY);
-        if (vary == null || vary.isBlank()) {
-          message.headers().set(HttpHeaderNames.VARY, "Accept-Encoding");
-        } else if (!vary.trim().equals("*") && !containsToken(vary, "Accept-Encoding")) {
-          message.headers().set(HttpHeaderNames.VARY, vary + ", Accept-Encoding");
-        }
+        vary(message.headers());
       }
       if (!head && response.status() != 204 && response.status() != 304) {
         // The length is of the bytes actually written, compressed or not.
@@ -1515,6 +1510,13 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       }
       abort(ctx);
     }
+  }
+
+  /** Whether this streamed response may be compressed at all. */
+  private static boolean compressible(Exchange exchange, Response response) {
+    return compressible(
+        exchange,
+        new WireResponse(response.status(), response.headers(), new byte[0], false, true));
   }
 
   /** Whether this buffered response may be compressed at all. */
@@ -1646,6 +1648,16 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   private static void littleEndian(byte[] target, int offset, long value) {
     for (int i = 0; i < 4; i++) {
       target[offset + i] = (byte) (value >>> (8 * i));
+    }
+  }
+
+  /** Appends {@code Accept-Encoding} to a compressed response's Vary header, once. */
+  private static void vary(HttpHeaders headers) {
+    var value = headers.get(HttpHeaderNames.VARY);
+    if (value == null || value.isBlank()) {
+      headers.set(HttpHeaderNames.VARY, "Accept-Encoding");
+    } else if (!value.trim().equals("*") && !containsToken(value, "Accept-Encoding")) {
+      headers.set(HttpHeaderNames.VARY, value + ", Accept-Encoding");
     }
   }
 
@@ -1809,6 +1821,19 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     if (!ResponseSerialization.headersSendable(response.headers())) {
       return error(500, exchange);
     }
+    // Only a stream with a known representation length can be compressed: its content type and
+    // status are already fixed when the head is written, and no buffering is needed to bound it.
+    boolean compressStream =
+        compression
+            && response.status() == 200
+            && response.representationLength() != null
+            && !exchange.http10()
+            && !exchange.request().method().equals("HEAD")
+            && compressible(exchange, response);
+    String coding =
+        compressStream
+            ? negotiate(exchange.request().header("Accept-Encoding").orElse(null))
+            : null;
     // Everything that can refuse an ordinary response has been checked. Once the slot moves,
     // a refusal can no longer replace the stream head, so the transfer comes immediately before it.
     if (!executor.admitStream(key, streamPolicy)) {
@@ -1818,28 +1843,54 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     var scope = streamMetrics.scope(tag);
     var writer =
         new ChannelBodyWriter(
-            ctx.channel(), exchange.execution(), response.streamLimit(), responseNanos, scope);
+            ctx.channel(),
+            exchange.execution(),
+            response.streamLimit(),
+            responseNanos,
+            scope,
+            coding == null ? null : new StreamCompressor(coding, compressionLevel));
     boolean started;
     try {
       started =
-          ctx.executor().submit(() -> beginStream(ctx, exchange, response, close, writer)).get();
+          ctx.executor()
+              .submit(() -> beginStream(ctx, exchange, response, close, writer, coding))
+              .get();
     } catch (ExecutionException | RejectedExecutionException unavailable) {
       started = false;
     }
-    // Nothing was sent yet, so a refusal can still be an ordinary response.
+    // Nothing was sent yet, so a refusal can still be an ordinary response. The writer is still
+    // owned here, so end it to release the compressor's native state before returning.
     if (!started) {
+      writer.end();
       return error(503, exchange);
     }
     var run = StreamRun.begin(response, exchange.execution(), scope);
     Throwable failure = null;
+    long began = listenerMetrics.enabled() ? System.nanoTime() : 0;
     try {
       response.streamBody().writeTo(writer);
     } catch (Exception | Error thrown) {
       failure = thrown;
       throw thrown;
     } finally {
+      if (failure == null) {
+        try {
+          writer.finish();
+        } catch (IOException ignored) {
+          // A failed or aborted stream already owns its ending; the final chunk will not be sent.
+        }
+      }
       writer.end();
       run.end(writer.bytesWritten(), writer.aborted(), failure);
+      if (coding != null && listenerMetrics.enabled()) {
+        listenerMetrics.compression(
+            "out",
+            coding,
+            writer.compressedBytes(),
+            writer.bytesWritten(),
+            System.nanoTime() - began,
+            failure == null && writer.aborted() == null);
+      }
     }
     var reason = writer.aborted();
     if (reason != null) {
@@ -1857,7 +1908,8 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       Exchange exchange,
       Response response,
       boolean close,
-      ChannelBodyWriter writer) {
+      ChannelBodyWriter writer,
+      String coding) {
     if (closing
         || draining
         || listenerClosing.getAsBoolean()
@@ -1885,6 +1937,11 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     boolean keepAlive = exchange.keepAlive() && !close && !exchange.http10();
     if (!exchange.http10()) {
       message.headers().set(HttpHeaderNames.TRANSFER_ENCODING, HttpHeaderValues.CHUNKED);
+    }
+    if (coding != null) {
+      // The compressed length is not known up front, so chunked framing is retained.
+      message.headers().set(HttpHeaderNames.CONTENT_ENCODING, coding);
+      vary(message.headers());
     }
     message.headers().set("X-Request-ID", exchange.execution().requestId());
     message.headers().set(HttpHeaderNames.DATE, httpDate());
