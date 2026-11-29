@@ -78,8 +78,9 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
-import java.util.zip.GZIPOutputStream;
 
 /** All mutable connection state belongs to the channel's event loop. */
 final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
@@ -96,6 +97,11 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
 
   /** The codings this listener can decode and produce, in preference order. */
   private static final List<String> CODINGS = List.of("gzip", "deflate");
+
+  /** Ten-byte gzip header (no name, comment, extra fields or flags) and eight-byte trailer. */
+  private static final byte[] GZIP_HEADER = {0x1f, (byte) 0x8b, 8, 0, 0, 0, 0, 0, 0, (byte) 0xff};
+
+  private static final int GZIP_OVERHEAD = GZIP_HEADER.length + 8;
 
   private static final Pattern CODING_TOKEN = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
@@ -203,6 +209,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   /** Whether this listener decodes request codings and compresses eligible responses. */
   private final boolean compression;
 
+  /** Deflater level for responses this listener compresses. */
+  private final int compressionLevel;
+
   private final ArrayDeque<Exchange> pending = new ArrayDeque<>();
   private Exchange receiving;
   private boolean busy;
@@ -295,6 +304,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
 
   /** Decoder of one request coding, null when the body is sent verbatim. */
   private RequestDecompressor decompressor;
+
+  /** Decoded bytes produced by the current coding, for the compression metrics. */
+  private long decompressedBytes;
 
   /** Wire bytes of a decoded body, bounded by the same body limit as decoded bytes. */
   private int wireLength;
@@ -410,6 +422,7 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     this.budget = budget;
     this.http2 = http2;
     this.compression = settings.options().compressionEnabled();
+    this.compressionLevel = settings.options().compressionLevel();
     this.listenerMetrics = listenerMetrics;
     this.slot = slot;
     this.listenerClosing = listenerClosing;
@@ -760,6 +773,7 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       declaredLength = length;
       if (coding != null) {
         decompressor = new RequestDecompressor(coding);
+        decompressedBytes = 0;
       }
       // Declared bodies are reserved in full against the per-connection bound up front.
       if (!chunked && queuedBodyBytes + length > 2L * bodyLimit) {
@@ -960,10 +974,40 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
         fail(ctx, 400);
         return false;
       }
+      boolean measured = listenerMetrics.enabled();
+      long start = measured ? System.nanoTime() : 0;
+      long before = measured ? decompressedBytes : 0;
       try {
-        return decompressor.decode(
-            content, (bytes, offset, length) -> decoded(ctx, bytes, offset, length));
+        boolean accepted =
+            decompressor.decode(
+                content,
+                (bytes, offset, length) -> {
+                  boolean ok = decoded(ctx, bytes, offset, length);
+                  if (ok) {
+                    decompressedBytes += length;
+                  }
+                  return ok;
+                });
+        if (measured) {
+          listenerMetrics.compression(
+              "in",
+              decompressor.coding(),
+              readable,
+              decompressedBytes - before,
+              System.nanoTime() - start,
+              true);
+        }
+        return accepted;
       } catch (RequestDecompressor.Malformed malformed) {
+        if (measured) {
+          listenerMetrics.compression(
+              "in",
+              decompressor.coding(),
+              readable,
+              decompressedBytes - before,
+              System.nanoTime() - start,
+              false);
+        }
         fail(ctx, 400);
         return false;
       }
@@ -1551,22 +1595,57 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     return chosen;
   }
 
-  /** Compresses only when the result is smaller than the body; the output can never exceed it. */
-  private static byte[] compress(byte[] body, String coding) {
-    var out = new BoundedOutput(body.length - 1);
+  /**
+   * Compresses at the listener's configured level, only when the result is smaller than the body.
+   * The bounded output can never exceed the original size, so incompressible bodies cost one pass
+   * and no extra retained memory. The work is bounded by the body limit and stays on the event
+   * loop; listener metrics record the time and both representations so the level can be tuned.
+   */
+  private byte[] compress(byte[] body, String coding) {
+    boolean measured = listenerMetrics.enabled();
+    long start = measured ? System.nanoTime() : 0;
+    byte[] result = null;
+    boolean gzip = coding.equals("gzip");
+    int overhead = gzip ? GZIP_OVERHEAD : 0;
+    var deflated = new BoundedOutput(body.length - 1 - overhead);
+    // The deflate content coding is zlib-wrapped (RFC 1950); gzip wraps raw DEFLATE (RFC 1952).
+    var deflater = new Deflater(compressionLevel, gzip);
     try {
-      if (coding.equals("gzip")) {
-        try (var stream = new GZIPOutputStream(out)) {
-          stream.write(body);
-        }
-      } else {
-        try (var stream = new DeflaterOutputStream(out)) {
-          stream.write(body);
-        }
+      try (var stream = new DeflaterOutputStream(deflated, deflater, 512, false)) {
+        stream.write(body);
       }
-      return out.bytes();
+      byte[] compressed = deflated.bytes();
+      if (gzip) {
+        result = new byte[GZIP_OVERHEAD + compressed.length];
+        System.arraycopy(GZIP_HEADER, 0, result, 0, GZIP_HEADER.length);
+        System.arraycopy(compressed, 0, result, GZIP_HEADER.length, compressed.length);
+        var crc = new CRC32();
+        crc.update(body);
+        littleEndian(result, GZIP_HEADER.length + compressed.length, crc.getValue());
+        littleEndian(result, GZIP_HEADER.length + compressed.length + 4, body.length);
+      } else {
+        result = compressed;
+      }
     } catch (IOException | BoundedOutput.TooLarge notWorthIt) {
-      return null;
+      // Incompressible or malformed: the original body is sent verbatim.
+    } finally {
+      deflater.end();
+      if (measured) {
+        listenerMetrics.compression(
+            "out",
+            coding,
+            result == null ? 0 : result.length,
+            body.length,
+            System.nanoTime() - start,
+            result != null);
+      }
+    }
+    return result;
+  }
+
+  private static void littleEndian(byte[] target, int offset, long value) {
+    for (int i = 0; i < 4; i++) {
+      target[offset + i] = (byte) (value >>> (8 * i));
     }
   }
 

@@ -1239,6 +1239,8 @@ public final class com.jsgalactic.axiom.lifecycle.ListenerOptions {
     descriptor: ()Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
   public com.jsgalactic.axiom.lifecycle.TransportKind transport();
     descriptor: ()Lcom/jsgalactic/axiom/lifecycle/TransportKind;
+  public int compressionLevel();
+    descriptor: ()I
   public int ioThreads();
     descriptor: ()I
   public int maxConnections();
@@ -1283,6 +1285,8 @@ public final class com.jsgalactic.axiom.lifecycle.ListenerOptions {
     descriptor: ()Lcom/jsgalactic/axiom/lifecycle/ListenerOptions;
   public static com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder builder();
     descriptor: ()Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
+  public static final int MAX_COMPRESSION_LEVEL = 9;
+    descriptor: I
   public static final int MAX_DURATION_DAYS = 1;
     descriptor: I
   public static final int MAX_NAME_LENGTH = 32;
@@ -1294,6 +1298,8 @@ public static final class com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder
     descriptor: ()Lcom/jsgalactic/axiom/lifecycle/ListenerOptions;
   public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder compression(boolean);
     descriptor: (Z)Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
+  public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder compressionLevel(int);
+    descriptor: (I)Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
   public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder handshakeTimeout(java.time.Duration);
     descriptor: (Ljava/time/Duration;)Lcom/jsgalactic/axiom/lifecycle/ListenerOptions$Builder;
   public com.jsgalactic.axiom.lifecycle.ListenerOptions$Builder headTimeout(java.time.Duration);

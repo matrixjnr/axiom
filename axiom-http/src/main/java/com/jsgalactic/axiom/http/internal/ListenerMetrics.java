@@ -20,6 +20,42 @@ final class ListenerMetrics {
   static final String ANSWERS = "axiom.http.listener.answers";
   static final String WEB_SOCKET_CONNECTIONS = "axiom.websocket.connections";
   static final String WEB_SOCKET_FRAMES = "axiom.websocket.frames";
+  static final String COMPRESSION_BYTES = "axiom.http.compression.bytes";
+  static final String COMPRESSION_TIME = "axiom.http.compression.time";
+  static final String COMPRESSION_RESPONSES = "axiom.http.compression.responses";
+
+  /** The two codings in {@code HttpConnection.CODINGS}, in the same fixed order. */
+  private enum Coding {
+    GZIP("gzip"),
+    DEFLATE("deflate");
+    private final String tag;
+
+    Coding(String tag) {
+      this.tag = tag;
+    }
+  }
+
+  /** Whether a compression series counts wire bytes or the application's representation bytes. */
+  private enum Form {
+    WIRE("wire"),
+    REPRESENTATION("representation");
+    private final String tag;
+
+    Form(String tag) {
+      this.tag = tag;
+    }
+  }
+
+  /** Whether a compressed response was written or the body was left verbatim. */
+  private enum Outcome {
+    COMPRESSED("compressed"),
+    SKIPPED("skipped");
+    private final String tag;
+
+    Outcome(String tag) {
+      this.tag = tag;
+    }
+  }
 
   /** The outcome of one WebSocket connection; the value comes from this fixed set. */
   enum WebSocketOutcome {
@@ -62,6 +98,12 @@ final class ListenerMetrics {
       new Metrics.Counter[WebSocketOutcome.values().length];
   private final ConcurrentHashMap<String, Metrics.Counter> webSocketFrames =
       new ConcurrentHashMap<>();
+  private final Metrics.Counter[][] compressionBytes =
+      new Metrics.Counter[Coding.values().length][Form.values().length];
+  private final Metrics.Timer[][] compressionTime =
+      new Metrics.Timer[2][Coding.values().length]; // direction: 0 in, 1 out
+  private final Metrics.Counter[][] compressionResponses =
+      new Metrics.Counter[Coding.values().length][Outcome.values().length];
 
   ListenerMetrics(Metrics metrics, String listener) {
     this.metrics = metrics;
@@ -77,6 +119,35 @@ final class ListenerMetrics {
       for (var outcome : WebSocketOutcome.values()) {
         webSocketConnections[outcome.ordinal()] =
             counter(WEB_SOCKET_CONNECTIONS, "listener", listener, "outcome", outcome.tag);
+      }
+      for (var coding : Coding.values()) {
+        for (var form : Form.values()) {
+          compressionBytes[coding.ordinal()][form.ordinal()] =
+              counter(
+                  COMPRESSION_BYTES, "listener", listener, "coding", coding.tag, "form", form.tag);
+        }
+        for (var outcome : Outcome.values()) {
+          compressionResponses[coding.ordinal()][outcome.ordinal()] =
+              counter(
+                  COMPRESSION_RESPONSES,
+                  "listener",
+                  listener,
+                  "coding",
+                  coding.tag,
+                  "outcome",
+                  outcome.tag);
+        }
+        for (int direction = 0; direction < 2; direction++) {
+          compressionTime[direction][coding.ordinal()] =
+              timer(
+                  COMPRESSION_TIME,
+                  "listener",
+                  listener,
+                  "coding",
+                  coding.tag,
+                  "direction",
+                  direction == 0 ? "in" : "out");
+        }
       }
     } else {
       accepted = null;
@@ -163,12 +234,59 @@ final class ListenerMetrics {
     }
   }
 
+  /**
+   * Records one coding operation. {@code direction} is "in" for a decoded request or "out" for a
+   * compressed response; the byte counts are the wire bytes (compressed) and the application's
+   * representation bytes (uncompressed). {@code successful} says whether a smaller response was
+   * actually written, which counts only in the "out" direction.
+   */
+  void compression(
+      String direction,
+      String coding,
+      long wireBytes,
+      long representationBytes,
+      long nanos,
+      boolean successful) {
+    if (!enabled) {
+      return;
+    }
+    int code = coding.equals("gzip") ? Coding.GZIP.ordinal() : Coding.DEFLATE.ordinal();
+    add(compressionBytes[code][Form.WIRE.ordinal()], wireBytes);
+    add(compressionBytes[code][Form.REPRESENTATION.ordinal()], representationBytes);
+    record(compressionTime[direction.equals("in") ? 0 : 1][code], nanos);
+    if (direction.equals("out")) {
+      add(
+          compressionResponses[code][(successful ? Outcome.COMPRESSED : Outcome.SKIPPED).ordinal()],
+          1);
+    }
+  }
+
   private Metrics.Counter counter(String name, String... tags) {
     try {
       return metrics.counter(name, tags);
     } catch (RuntimeException failure) {
       dropped(failure);
       return null;
+    }
+  }
+
+  private Metrics.Timer timer(String name, String... tags) {
+    try {
+      return metrics.timer(name, tags);
+    } catch (RuntimeException failure) {
+      dropped(failure);
+      return null;
+    }
+  }
+
+  private void record(Metrics.Timer value, long nanos) {
+    if (value == null) {
+      return;
+    }
+    try {
+      value.record(nanos);
+    } catch (RuntimeException failure) {
+      dropped(failure);
     }
   }
 

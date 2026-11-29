@@ -32,6 +32,9 @@ public final class ListenerOptions {
   /** Longest listener name. */
   public static final int MAX_NAME_LENGTH = 32;
 
+  /** Highest deflater compression level accepted by {@link Builder#compressionLevel(int)}. */
+  public static final int MAX_COMPRESSION_LEVEL = 9;
+
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*");
 
   private final String name;
@@ -46,6 +49,7 @@ public final class ListenerOptions {
   private final TlsOptions tls;
   private final boolean http2;
   private final boolean compression;
+  private final int compressionLevel;
   private final int maxDiscardedInput;
   private final int maxConnections;
   private final int maxLingeringConnections;
@@ -71,6 +75,7 @@ public final class ListenerOptions {
     tls = b.tls;
     http2 = b.http2;
     compression = b.compression;
+    compressionLevel = b.compressionLevel;
     maxDiscardedInput = b.maxDiscardedInput;
     maxConnections = b.maxConnections;
     maxLingeringConnections = b.maxLingeringConnections;
@@ -119,6 +124,7 @@ public final class ListenerOptions {
     b.tls = tls;
     b.http2 = http2;
     b.compression = compression;
+    b.compressionLevel = compressionLevel;
     b.maxDiscardedInput = maxDiscardedInput;
     b.maxConnections = maxConnections;
     b.maxLingeringConnections = maxLingeringConnections;
@@ -210,6 +216,16 @@ public final class ListenerOptions {
    */
   public boolean compressionEnabled() {
     return compression;
+  }
+
+  /**
+   * Returns the deflater level used for compressed responses. Request decompression always uses the
+   * sender's level, so this setting affects only bytes this listener produces.
+   *
+   * @return level from 1 (fastest) to {@value #MAX_COMPRESSION_LEVEL} (smallest); the default is 6
+   */
+  public int compressionLevel() {
+    return compressionLevel;
   }
 
   /**
@@ -315,6 +331,8 @@ public final class ListenerOptions {
         + http2
         + ", compression="
         + compression
+        + ", compressionLevel="
+        + compressionLevel
         + ", maxDiscardedInput="
         + maxDiscardedInput
         + ", maxConnections="
@@ -354,6 +372,7 @@ public final class ListenerOptions {
     private TlsOptions tls;
     private boolean http2;
     private boolean compression;
+    private int compressionLevel = 6;
     private int maxDiscardedInput = 16 * 1024 * 1024;
     private int maxConnections = 128;
     private int maxLingeringConnections = 32;
@@ -551,6 +570,27 @@ public final class ListenerOptions {
      */
     public Builder compression(boolean enabled) {
       compression = enabled;
+      return this;
+    }
+
+    /**
+     * Sets the deflater level for compressed responses. Lower levels spend less CPU per byte and
+     * produce larger bodies; higher levels spend more CPU and produce smaller ones. The setting has
+     * no effect unless {@link #compression(boolean)} is enabled, and does not change request
+     * decompression, whose level the sender chose.
+     *
+     * <p>The default, 6, is the JDK's default and a balanced choice. Compression still runs on the
+     * listener's I/O threads with a bounded, copy-free buffer: an offloaded pool would add a queue
+     * and extra copies, and at most {@code maxRequestBody} bytes are compressed at a time. The
+     * {@code axiom.http.compression.*} metrics report the cost when tuning this value.
+     *
+     * @param level from 1 (fastest) to {@value ListenerOptions#MAX_COMPRESSION_LEVEL} (smallest);
+     *     the default is 6
+     * @return this builder
+     * @throws IllegalArgumentException if out of range
+     */
+    public Builder compressionLevel(int level) {
+      compressionLevel = range("compressionLevel", level, 1, MAX_COMPRESSION_LEVEL);
       return this;
     }
 
