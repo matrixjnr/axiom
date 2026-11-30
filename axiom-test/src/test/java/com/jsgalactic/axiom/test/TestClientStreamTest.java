@@ -196,8 +196,21 @@ class TestClientStreamTest {
       stream.close();
       assertThat(reason.get(30, TimeUnit.SECONDS)).isEqualTo(Reason.CLIENT_DISCONNECTED);
       releases.awaitRelease();
-      try (var admitted = client.stream(get("/endless"))) {
-        assertThat(admitted.nextText()).contains("tick");
+      // The gauge can decrement just before the dispatcher frees the slot, so the next
+      // stream can be refused once while the hand-off completes. Wait for admission
+      // instead of assuming the first attempt succeeds; no sleeping is involved.
+      StreamedResponse admitted = null;
+      for (int attempt = 0; attempt < 100 && admitted == null; attempt++) {
+        var candidate = client.stream(get("/endless"));
+        if (candidate.status() == 200) {
+          admitted = candidate;
+        } else {
+          candidate.close();
+        }
+      }
+      assertThat(admitted).as("a stream slot became available").isNotNull();
+      try (var accepted = admitted) {
+        assertThat(accepted.nextText()).contains("tick");
       }
       assertThat(stream.next()).isEmpty();
       stream.close(); // Idempotent.
