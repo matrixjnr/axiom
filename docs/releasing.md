@@ -16,29 +16,35 @@ needed.
 
 ## Published modules
 
-`axiom` (the starter, project `axiom-starter`), `axiom-core`, `axiom-server`,
-`axiom-http`, `axiom-json`, `axiom-test`, `axiom-validation`, `axiom-validation-jakarta`
-and `axiom-bom`. Examples, benchmarks and `integration-tests` are not published. A new library module that applies `axiom.java-library` is published
-automatically; add it to `axiom-bom` as well.
+`axiom` (the starter, project `axiom-starter`) and 19 further `axiom.java-library`
+modules, plus `axiom-bom`. The exact list is the set of projects applying `axiom.java-library` in
+`settings.gradle.kts`; the BOM currently constrains 20 published library modules. Examples,
+benchmarks and `integration-tests` are not published. A new library module that applies
+`axiom.java-library` is published automatically; add it to `axiom-bom` as well.
 
 ## Owner actions before the first release
 
-1. Fill the POM developer placeholders in `gradle.properties`:
-   `axiom.pom.developerId`, `axiom.pom.developerName`, `axiom.pom.developerUrl`
-   (currently `TODO-developer-id`, `TODO Developer Name` and a profile URL guess). The
-   repository URL (`https://github.com/matrixjnr/axiom`) and the Apache-2.0 license
-   come from the repository. A developer email is optional and not set.
+1. Confirm the POM developer metadata in `gradle.properties`: `axiom.pom.developerId`
+   (`matrixjnr`), `axiom.pom.developerName` (John Simiyu), `axiom.pom.developerUrl`
+   (`axiom.jsgalactic.com`) and `axiom.pom.developerEmail` are already real values. The
+   repository URL (`https://github.com/matrixjnr/axiom`) and the Apache-2.0 license come
+   from the repository. Publishing fails while placeholders remain.
 2. Verify the namespace `com.jsgalactic` in the Central Portal
    (central.sonatype.com): add the namespace to the publishing account, then publish
    the verification key the portal shows as a DNS TXT record on `jsgalactic.com` and
    ask the portal to verify it. Only the owner of the domain can do this. A verified
    `com.jsgalactic` covers the `com.jsgalactic.axiom` group. Then create a user token
    for publishing.
-3. Create a signing key pair, publish the public key to a key server, and keep the
-   private key out of the repository. Provide it to CI as secrets:
-   `ORG_GRADLE_PROJECT_signingInMemoryKey` (armored private key),
+3. Create a signing key pair, publish the **full** public key including signing subkeys
+   to a key server, and keep the private key out of the repository. Sonatype lists
+   `keyserver.ubuntu.com`, `keys.openpgp.org` and `pgp.mit.edu`; confirm the UID where
+   required and allow time for propagation. Record the fingerprint in the release
+   checklist so validation failures can be traced. Provide the private key to CI as
+   secrets: `ORG_GRADLE_PROJECT_signingInMemoryKey` (armored private key),
    `ORG_GRADLE_PROJECT_signingInMemoryKeyId` (optional) and
-   `ORG_GRADLE_PROJECT_signingInMemoryKeyPassword`.
+   `ORG_GRADLE_PROJECT_signingInMemoryKeyPassword`. Generating the key and storing the
+   secrets is not the same as distributing the public key: no key was published by the
+   build itself.
 4. Add the Sonatype Portal credentials to the protected `release` environment as
    `CENTRAL_USERNAME` and `CENTRAL_PASSWORD`. A generated user token is simply a
    username/password pair; account credentials use the same mechanism. The workflow
@@ -61,10 +67,14 @@ automatically; add it to `axiom-bom` as well.
    annotated tag use the `^{}` line, which is the commit), write `@<sha> # <tag>`, and
    check the SHA against the upstream release page. `.github/dependabot.yml` proposes weekly
    action updates and preserves the comment style.
-7. Protect tags (`v*`) and limit who can push them; configure a protected environment
-   with required reviewers for the publishing job when it exists.
-8. Check that empty sources and Javadoc jars of the starter are accepted by Central.
-   If they are not, add a package-less README resource or a placeholder class.
+7. Protect tags (`v*`) and limit who can push them. The `release` environment already
+   guards `release.yml`; configure the owner as its required reviewer and verify the five
+   secrets are on that same environment. A reviewer gate does not create secrets, verify
+   the namespace or press Publish.
+8. The starter's sources and Javadoc jars contain only `META-INF/`. Central explicitly
+   permits placeholder jars and does not evaluate their contents, so this is not a
+   validation blocker. If nicer IDE documentation is wanted, add a README resource to
+   those two jars; a placeholder class is unnecessary.
 
 ## Manual release trigger
 
@@ -179,7 +189,9 @@ reviewed more closely than other dependency updates.
   `docs/build.md`).
 - `compatibility.yml`: weekly and on demand; runs `./gradlew compatibilityTest`
   (Gradle Kotlin, Gradle Groovy and Maven consumers).
-- `release.yml`: on `v*` tags; skeleton described above.
+- `release.yml`: on `v*` tags or manual dispatch with a `ref`, builds the signed Maven
+  layout and uploads a `USER_MANAGED` bundle to the Central Portal; the owner presses
+  Publish there. The `publish` job uses the protected `release` environment.
 
-All workflows request `contents: read` only and use no secrets. The publishing job,
-which needs secrets, is not written yet.
+`build.yml` and `compatibility.yml` request `contents: read` only and use no secrets.
+`release.yml` uses the `release` environment and its five secrets.
