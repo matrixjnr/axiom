@@ -5,7 +5,7 @@ assertj = "3.27.7"
 # project's JUnit 6 runtime (verified by the fuzz tasks and regression tests).
 jazzer = "0.30.0"
 jmh = "1.37"
-netty = "4.2.20.Final"
+netty = "4.2.21.Final"
 jackson = "2.23.0"
 jakarta-validation = "3.1.1"
 hibernate-validator = "9.1.6.Final"
