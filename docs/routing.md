@@ -508,15 +508,27 @@ dispatcher. No timing threshold is enforced by CI.
 `Application.describe(route, RouteDoc)` attaches optional, immutable documentation to a registered
 route before startup: summary, description, tags, operation id, path/query/header parameters, a
 request body type with media types, responses (status, type, media types) and security scheme
-names. There are no annotations and nothing is scanned; the description is plain data that is
-never consulted while routing or handling a request. `Application.doc(route)` reads it back at
-any time. Routes without a description are still routes; tools document them by method and path
-only. The `axiom-openapi` module turns the descriptions into an OpenAPI document (see
-[openapi](openapi.md)).
+names. There are no annotations and nothing is scanned; the description is plain data.
+`Application.doc(route)` reads it back at any time. Routes without a description are still routes;
+tools document them by method and path only. The `axiom-openapi` module turns the descriptions
+into an OpenAPI document (see [openapi](openapi.md)).
+
+**Media types are enforced.** A request body's declared media types are what the route consumes:
+a `Content-Type` that does not match any of them receives an opaque **415**
+`unsupported_media_type` before the handler runs. A response's declared media types are what the
+route produces: an `Accept` header that admits none of the types declared for the response
+status receives an opaque **406** `not_acceptable`. Matching ignores parameters such as
+`charset`, accepts `*/*` and `type/*` ranges, and honours `q=0` as a refusal. With no `Accept`
+header, or a route that declares no media types, behavior is unchanged. The same checks run in
+`TestClient` and on a listener because they share dispatch.
 
 ```java
 app.describe(app.get("/notes/:id", read),
         RouteDoc.summary("Read a note").tags("notes").response(200, "The note", Note.class));
+app.describe(app.post("/notes", create),
+        RouteDoc.summary("Create a note")
+            .requestBody(Note.class, "application/json")
+            .response(201, "Created", Note.class, "application/json"));
 ```
 
 `describe` throws `IllegalArgumentException` for a route that is not registered and

@@ -10,7 +10,9 @@ import com.jsgalactic.axiom.context.Handler;
 import com.jsgalactic.axiom.context.Middleware;
 import com.jsgalactic.axiom.context.StreamingHandler;
 import com.jsgalactic.axiom.error.AxiomException;
+import com.jsgalactic.axiom.error.NotAcceptableException;
 import com.jsgalactic.axiom.error.PayloadTooLargeException;
+import com.jsgalactic.axiom.error.UnsupportedMediaTypeException;
 import com.jsgalactic.axiom.execution.AdmissionPolicy;
 import com.jsgalactic.axiom.execution.ExecutionBudget;
 import com.jsgalactic.axiom.execution.ExecutionContext;
@@ -38,6 +40,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -60,6 +63,7 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
       Handler unmatched,
       List<Route> routes,
       Set<Route> routeSet,
+      Map<Route, RouteDoc> docs,
       ExecutionBudget budget,
       RequestDispatcher execution,
       Map<Route, StreamPolicy> streamPolicies,
@@ -77,6 +81,7 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
           null,
           routes,
           routeSet,
+          docs,
           budget,
           execution,
           streamPolicies,
@@ -936,6 +941,7 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
         unmatched,
         routes,
         Set.copyOf(routes),
+        Map.copyOf(routeDocs),
         budget,
         execution,
         Map.copyOf(streamPolicies),
@@ -1272,7 +1278,7 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
     return response.withoutBody().withHeader("Content-Length", Integer.toString(bytes.length));
   }
 
-  private static Response dispatch(
+  private Response dispatch(
       Runtime published, Request request, ExecutionContext execution, BodyReader reader)
       throws Exception {
     if (request.body().length() > published.maxRequestBody()) {
@@ -1309,8 +1315,91 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
               supplied);
       chain = published.unmatched();
     }
+    // Read the immutable snapshot, never the synchronized live map: the request path must not
+    // wait for the lifecycle monitor.
+    RouteDoc doc =
+        match != null && match.methodAllowed() ? published.docs().get(match.route()) : null;
+    if (doc != null) {
+      var body = doc.requestBody();
+      if (body.isPresent()) {
+        var contentType = request.header("Content-Type").orElse(null);
+        if (contentType != null
+            && !matchesMediaType(contentType, body.orElseThrow().mediaTypes())) {
+          throw new UnsupportedMediaTypeException();
+        }
+      }
+    }
     // The chain's outermost step encodes the response and maps exceptions; see ErrorBoundary.
-    return (Response) chain.handle(context);
+    Response response = (Response) chain.handle(context);
+    if (doc != null && !acceptable(request.header("Accept").orElse(null), doc, response.status())) {
+      throw new NotAcceptableException();
+    }
+    return response;
+  }
+
+  /** Whether a concrete Content-Type is one of the media types an endpoint consumes. */
+  private static boolean matchesMediaType(String contentType, List<String> accepted) {
+    var actual = base(contentType);
+    for (var allowed : accepted) {
+      var candidate = base(allowed);
+      if (candidate.equals("*/*")
+          || candidate.equals(actual)
+          || candidate.endsWith("/*")
+              && actual.startsWith(candidate.substring(0, candidate.length() - 1))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the request's Accept header admits any type the endpoint produces at this status. */
+  private static boolean acceptable(String accept, RouteDoc doc, int status) {
+    List<String> offered = List.of();
+    for (var reply : doc.responses()) {
+      if (reply.status() == status) {
+        offered = reply.mediaTypes();
+        break;
+      }
+    }
+    if (offered.isEmpty()) {
+      return true;
+    }
+    if (accept == null || accept.isBlank()) {
+      return true;
+    }
+    for (var field : accept.split(",")) {
+      var parts = field.split(";");
+      var range = parts[0].trim().toLowerCase(Locale.ROOT);
+      double q = 1;
+      for (int i = 1; i < parts.length; i++) {
+        var parameter = parts[i].trim();
+        if (parameter.regionMatches(true, 0, "q=", 0, 2)) {
+          try {
+            q = Double.parseDouble(parameter.substring(2).trim());
+          } catch (NumberFormatException invalid) {
+            q = 0;
+          }
+        }
+      }
+      if (q <= 0) {
+        continue;
+      }
+      for (var type : offered) {
+        var concrete = base(type);
+        if (range.equals("*/*")
+            || range.equals(concrete)
+            || range.endsWith("/*")
+                && concrete.startsWith(range.substring(0, range.length() - 1))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static String base(String mediaType) {
+    int end = mediaType.indexOf(';');
+    return (end < 0 ? mediaType : mediaType.substring(0, end)).trim().toLowerCase(Locale.ROOT);
   }
 
   /** The router's own answer when no route serves the request method on its path. */
