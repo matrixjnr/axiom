@@ -104,9 +104,12 @@ network; `tls(true)` reuses the first application listener's TLS material and re
 that listener to have TLS configured. For a different certificate, management ACL or
 client-authentication policy, pass `TlsOptions` to `tls(...)`: that material is used
 instead of the application's, and a plain application listener is then allowed. Request
-bodies and response text are bounded
-(64 KiB by default), and the listener uses fixed, small transport limits. See
+bodies and response text are bounded (64 KiB by default), and the listener uses fixed, small
+transport limits. See
 [observability](observability.md#management-listener) for the probe and scrape contract.
+The scrape is the `Metrics.prometheusText()` text of the installed implementation; the
+OTel and Micrometer adapters leave exposition to the application's own exporter, as
+described in the [observability guide](observability.md).
 
 The management listener follows the application's lifecycle, not the application
 listener's: closing the listener returned by `listen` leaves it serving, and closing
