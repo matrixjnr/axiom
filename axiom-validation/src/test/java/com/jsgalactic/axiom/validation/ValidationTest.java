@@ -30,6 +30,23 @@ class ValidationTest {
   }
 
   @Test
+  void prefixesParameterViolationsWithTheParameterName() {
+    Validator<String> term =
+        value -> List.of(new Violation("value", "size"), new Violation("", "required"));
+    var failure =
+        catchThrowableOfType(
+            ValidationException.class, () -> Validation.require("query.q", term, "too long"));
+    assertThat(failure.violations())
+        .containsExactly(
+            new Violation("query.q.value", "size"), new Violation("query.q", "required"));
+    assertThat(Validation.require("query.q", value -> List.of(), "ok")).isEqualTo("ok");
+    assertThatThrownBy(() -> Validation.require(null, term, "x"))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> Validation.require("query.q", null, "x"))
+        .isInstanceOf(NullPointerException.class);
+  }
+
+  @Test
   void capsViolationsAtTheLimitTheCoreExceptionAccepts() {
     Validator<Object> noisy =
         value ->
