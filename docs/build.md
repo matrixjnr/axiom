@@ -413,7 +413,9 @@ grouped by family (Netty, Jackson, validation, test tools), and keeps the pins c
 `axiom-starter` is published as `com.jsgalactic.axiom:axiom`. It has `api` on `axiom-core` and
 `runtimeOnly` on `axiom-http`, `axiom-server` and `axiom-json`, so one dependency is
 enough to compile a Hello World or a JSON API and to run it. The jar itself is empty
-apart from the manifest; sources and Javadoc jars are published empty as well.
+apart from the manifest; sources and Javadoc jars contain only `META-INF/`. Central
+permits placeholder classifier jars and does not evaluate their contents, so this is
+not a release blocker; see [Releasing](releasing.md#owner-actions-before-the-first-release).
 
 Facts from `./gradlew :axiom-starter:dependencies --configuration runtimeClasspath`
 at 0.1.0-SNAPSHOT (Netty 4.2.20.Final, Jackson 2.23.0):
@@ -435,7 +437,7 @@ Every library module applies the `axiom.publish` convention (through
 `axiom.java-library`); the BOM applies it directly. Each publishes a binary jar, a
 sources jar, a Javadoc jar, a POM (name, description, URL, Apache-2.0 license, SCM,
 issue tracker, developer) and Gradle module metadata. The BOM is a `java-platform`
-that constrains the ten published library modules. Archives stay reproducible.
+that constrains the 20 published library modules. Archives stay reproducible.
 
 Targets: `build/compat-repo` (a file repository used by the compatibility tests) and,
 only when `axiom.publish.url` is given, one remote repository whose credentials come
@@ -446,7 +448,9 @@ when the `signingInMemoryKey` property (optionally `signingInMemoryKeyId` and
 With `-Paxiom.release=true`, publishing to the remote target fails while the
 `axiom.pom.*` placeholders in `gradle.properties` remain or no signing key is set.
 Signing was exercised once locally with a throwaway key (signature files were
-produced); it has not been exercised with a real key.
+produced); it has not been exercised with a real key. Generating the real key and
+storing it as CI secrets does not publish the public key to a keyserver; see
+[Releasing](releasing.md).
 
 ## Consumer compatibility
 

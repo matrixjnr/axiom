@@ -236,3 +236,30 @@ The recommended path is the `integration-tests` module (see
 `TestClient` and once over a socket. Test classes that open a socket carry
 `@Tag("integration")` so they run in `integrationTest` and keep `test` socket-free
 (see [Unit and integration tests](build.md#unit-and-integration-tests)).
+
+## Configuration and out of scope
+
+Axiom has no configuration file format, profiles or secret manager. Settings are
+immutable values passed to the application and its listeners, so the composition root
+reads the environment and decides what to wire:
+
+```java
+var port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
+var options = ListenerOptions.builder()
+    .name("public")
+    .maxConnections(Integer.getInteger("axiom.maxConnections", 128))
+    .responseTimeout(Duration.ofSeconds(Long.getLong("axiom.responseSeconds", 30)))
+    .compression(Boolean.parseBoolean(System.getenv().getOrDefault("AXIOM_COMPRESSION", "false")))
+    .build();
+var server = app.listen(new InetSocketAddress(port), options);
+```
+
+This keeps configuration explicit and typed. Secrets and credentials stay in the
+platform's secret store or the application's own provider; nothing in core reads them.
+
+The following are deliberately out of scope, not missing features: dependency
+injection in core (handlers are lambdas wired by the composition root), OAuth/OIDC
+flows, JWE and account management (application- or provider-owned), SOAP, OpenAPI
+code generation, application-owned connection pools, ORMs and transaction managers,
+a CLI or dev server with hot reload, native-image metadata, and database migrations.
+The decisions behind them are recorded in the [roadmap](https://github.com/matrixjnr/axiom/issues/18).
