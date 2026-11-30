@@ -254,10 +254,26 @@ Validation runs on the request's virtual thread and counts against the request
 deadline. Bodies are already bounded by `maxRequestBody` (see [bodies](bodies.md)),
 which also bounds collection sizes.
 
+## Parameters and headers
+
+The same rules can validate values that the request's typed accessors already parsed.
+`Validation.require(field, validator, value)` prefixes each violation's field path with
+the parameter name, so the 422 problem response uses paths such as `query.q` or
+`header.X-Api-Key`:
+
+```java
+var term = Validation.require("query.q", SEARCH_TERM, ctx.query("q").orElse(""));
+```
+
+Parsing failures still use the typed accessors' own 400 responses
+(`invalid_query_parameter`, `invalid_path_parameter`). Rule violations use the
+ordinary `validation_failed` 422 response with only field paths and codes.
+Use a fixed name for `field`; never build it from client input.
+
 ## Not covered yet
 
 - Service-loaded default validators. Instances are created explicitly.
-- Validation of path parameters, query parameters and headers, and localized messages.
+- Localized validation messages: problem responses carry only field paths and codes.
 
 Built-in rule constraints are exposed as data for the OpenAPI module to render as schema
 constraints ([OpenAPI](openapi.md)), and routes carry optional `RouteDoc` type metadata

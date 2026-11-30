@@ -145,6 +145,8 @@ public final class com.jsgalactic.axiom.validation.Rules<T> implements com.jsgal
 public final class com.jsgalactic.axiom.validation.Validation {
   public static <T> T require(com.jsgalactic.axiom.validation.Validator<? super T>, T);
     descriptor: (Lcom/jsgalactic/axiom/validation/Validator;Ljava/lang/Object;)Ljava/lang/Object;
+  public static <T> T require(java.lang.String, com.jsgalactic.axiom.validation.Validator<? super T>, T);
+    descriptor: (Ljava/lang/String;Lcom/jsgalactic/axiom/validation/Validator;Ljava/lang/Object;)Ljava/lang/Object;
   public static final int MAX_VIOLATIONS = 100;
     descriptor: I
 }
