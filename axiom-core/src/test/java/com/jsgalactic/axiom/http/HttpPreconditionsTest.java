@@ -260,6 +260,19 @@ class HttpPreconditionsTest {
   }
 
   @Test
+  void acceptsSingleDigitDaysInHttpDates() {
+    for (var date :
+        new String[] {"Tue, 1 Dec 2026 07:28:00 GMT", "Tuesday, 1-Dec-26 07:28:00 GMT"}) {
+      var response = Response.of(200, new byte[] {1}).withHeader("Last-Modified", date);
+      assertThat(
+              HttpPreconditions.evaluate(request("GET", "If-Modified-Since", date), response)
+                  .status())
+          .as(date)
+          .isEqualTo(304);
+    }
+  }
+
+  @Test
   void servesOneRangeWithContentRangeAndAcceptRanges() {
     for (var spec :
         new String[] {"bytes=2-5", "bytes=6-99", "bytes=7-", "bytes=-4", "bytes=-100"}) {

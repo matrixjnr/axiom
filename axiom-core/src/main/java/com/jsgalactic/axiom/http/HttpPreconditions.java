@@ -67,10 +67,10 @@ public final class HttpPreconditions {
   private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
   private static final Pattern IMF_DATE =
       Pattern.compile(
-          "([A-Za-z]{3}), (\\d{2}) ([A-Za-z]{3}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT");
+          "([A-Za-z]{3}), (\\d{1,2}) ([A-Za-z]{3}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT");
   private static final Pattern OLD_DATE =
       Pattern.compile(
-          "([A-Za-z]+), (\\d{2})-([A-Za-z]{3})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT");
+          "([A-Za-z]+), (\\d{1,2})-([A-Za-z]{3})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT");
   private static final Pattern ASC_DATE =
       Pattern.compile("([A-Za-z]{3}) ([A-Za-z]{3}) (\\d{1,2}) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})");
   private static final String MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
