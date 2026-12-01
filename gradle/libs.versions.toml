@@ -5,19 +5,19 @@ assertj = "3.27.7"
 # project's JUnit 6 runtime (verified by the fuzz tasks and regression tests).
 jazzer = "0.30.0"
 jmh = "1.37"
-netty = "4.2.20.Final"
+netty = "4.2.21.Final"
 jackson = "2.23.0"
 jakarta-validation = "3.1.1"
 hibernate-validator = "9.2.0.Final"
 # JaCoCo agent and report tool, used through the Gradle jacoco plugin (toolVersion).
 jacoco = "0.8.15"
 # Swagger UI static files, packaged as a WebJar and served by axiom-openapi-ui (no CDN at run time).
-swagger-ui = "5.34.1"
+swagger-ui = "5.36.0"
 # Checkstyle, used through the Gradle checkstyle plugin (toolVersion).
 checkstyle = "14.3.0"
 # Formatting gate applied by Spotless to every Java source.
 google-java-format = "2.0.0"
-japicmp = "0.27.0"
+japicmp = "0.28.0"
 asm = "9.11.1"
 # Adapter dependencies are opt-in: only axiom-otel and axiom-metrics-micrometer resolve them.
 opentelemetry = "1.68.0"
@@ -26,17 +26,17 @@ micrometer = "1.18.0"
 # grpc-netty-shaded, so it cannot clash with the unshaded Netty of axiom-http.
 grpc = "1.86.0"
 # Aligned with grpc-protobuf 1.86.0.
-protobuf = "3.25.9"
+protobuf = "4.36.2"
 # Adapter dependency: graphql-java and its own transitive libraries stay inside axiom-graphql.
 graphql-java = "26.2"
 # Adapter dependency: only the JTA API is pinned here; an actual transaction manager is application-owned.
 jakarta-transaction = "2.0.1"
 # Adapter dependencies: Jakarta Persistence stays inside axiom-jpa; a provider resolves for tests only.
 jakarta-persistence = "3.2.0"
-hibernate = "7.4.16.Final"
+hibernate = "7.4.17.Final"
 # Test/example-only providers: a real JDBC driver and pool, and a real JTA coordinator.
 h2 = "2.5.252"
-hikari = "7.0.2"
+hikari = "7.1.0"
 narayana = "7.3.4.Final"
 # Test/example-only: Narayana's provided SPI that its JTA artifact expects at run time.
 jboss-transaction-spi = "9.0.0.Final"
