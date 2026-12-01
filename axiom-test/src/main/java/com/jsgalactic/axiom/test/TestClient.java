@@ -336,8 +336,12 @@ public final class TestClient implements AutoCloseable {
   public CompletableFuture<Response> submit(Request request, BodyReader reader) {
     Objects.requireNonNull(request, "request");
     var body = handoff(request, reader);
-    var context = ExecutionContext.create(application.requestTimeout());
     var route = application.resolve(request);
+    var context =
+        ExecutionContext.create(
+            route
+                .map(r -> application.requestTimeout(r))
+                .orElseGet(() -> application.requestTimeout()));
     var key = route.<Object>map(value -> value).orElse(UNMATCHED);
     var policy = route.map(application::admissionPolicy).orElseGet(application::admissionPolicy);
     var streamPolicy = route.map(application::streamPolicy).orElseGet(application::streamPolicy);
@@ -460,8 +464,12 @@ public final class TestClient implements AutoCloseable {
   public StreamedResponse stream(Request request, BodyReader reader) throws Exception {
     Objects.requireNonNull(request, "request");
     var body = handoff(request, reader);
-    var context = ExecutionContext.create(application.requestTimeout());
     var route = application.resolve(request);
+    var context =
+        ExecutionContext.create(
+            route
+                .map(r -> application.requestTimeout(r))
+                .orElseGet(() -> application.requestTimeout()));
     var key = route.<Object>map(value -> value).orElse(UNMATCHED);
     var policy = route.map(application::admissionPolicy).orElseGet(application::admissionPolicy);
     var streamPolicy = route.map(application::streamPolicy).orElseGet(application::streamPolicy);

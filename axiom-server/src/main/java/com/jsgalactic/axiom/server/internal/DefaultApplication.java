@@ -145,6 +145,7 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
   private volatile FailureLog failureLog = FailureLog.DEFAULT;
   private volatile boolean developmentErrors;
   private volatile Duration requestTimeout = Duration.ofSeconds(10);
+  private final Map<Route, Duration> requestTimeouts = new HashMap<>();
   private volatile int maxRequestBody = 1024 * 1024;
   private volatile State state = State.CONFIGURING;
   private volatile Runtime runtime;
@@ -970,6 +971,31 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
   @Override
   public Duration requestTimeout() {
     return requestTimeout;
+  }
+
+  private void requireRegistered(Route route) {
+    Objects.requireNonNull(route, "route");
+    var published = runtime;
+    if (published != null
+        ? !published.routeSet().contains(route)
+        : !registrations.containsKey(route)) {
+      throw notRegistered(route);
+    }
+  }
+
+  @Override
+  public synchronized Application requestTimeout(Route route, Duration timeout) {
+    requireState(State.CONFIGURING);
+    requireRegistered(route);
+    ExecutionContext.create(timeout); // Rejects a budget that is not positive or exceeds one day.
+    requestTimeouts.put(route, timeout);
+    return this;
+  }
+
+  @Override
+  public synchronized Duration requestTimeout(Route route) {
+    requireRegistered(route);
+    return requestTimeouts.getOrDefault(route, requestTimeout);
   }
 
   @Override

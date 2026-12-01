@@ -257,6 +257,29 @@ public interface Application extends RouteGroup, AutoCloseable {
   Duration requestTimeout();
 
   /**
+   * Sets a per-route execution budget before startup. The route overrides the application default
+   * for requests it serves, including deadlines for handlers and streamed bodies. A shorter budget
+   * can be used as well as a longer one: it is applied when the request context is created, before
+   * any handler runs.
+   *
+   * @param route registered route to configure
+   * @param timeout positive duration, at most one day
+   * @return this application
+   * @throws IllegalArgumentException if the route is not registered or the duration is out of range
+   * @throws IllegalStateException after configuration has ended
+   */
+  Application requestTimeout(Route route, Duration timeout);
+
+  /**
+   * Returns the effective execution budget for a route: its override, or the application default.
+   *
+   * @param route registered route
+   * @return request timeout for that route
+   * @throws IllegalArgumentException if the route is not registered
+   */
+  Duration requestTimeout(Route route);
+
+  /**
    * Sets the largest accepted request body before startup. The default is 1 MiB (1,048,576 bytes).
    * Bodies are buffered in memory before the handler runs. Larger requests receive 413 without
    * invoking a handler: HTTP listeners reject a declared Content-Length before reading the body and

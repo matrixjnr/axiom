@@ -760,14 +760,17 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       fail(ctx, 417);
       return false;
     }
+    var route = application.resolve(prepared);
     receiving =
         new Exchange(
             prepared,
             HttpUtil.isKeepAlive(request),
             http10,
-            ExecutionContext.create(application.requestTimeout()));
-    var streams =
-        application.resolve(receiving.request()).map(application::streamsBody).orElse(false);
+            ExecutionContext.create(
+                route
+                    .map(r -> application.requestTimeout(r))
+                    .orElseGet(() -> application.requestTimeout())));
+    var streams = route.map(application::streamsBody).orElse(false);
     if (chunked || length > 0) {
       bodyChunked = chunked;
       declaredLength = length;
