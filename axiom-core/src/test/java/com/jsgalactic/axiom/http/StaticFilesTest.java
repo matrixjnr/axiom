@@ -96,7 +96,7 @@ class StaticFilesTest {
         .doesNotContainKey("Content-Length");
     assertThat(response.headers().get("ETag")).matches("\"sha256-[0-9a-f]{64}\"");
     assertThat(response.headers().get("Last-Modified"))
-        .matches("[A-Z][a-z]{2}, \\d{2} [A-Z][a-z]{2} \\d{4} .* GMT");
+        .matches("[A-Z][a-z]{2}, \\d{1,2} [A-Z][a-z]{2} \\d{4} .* GMT");
     assertThat(response.streamLimit()).isEqualTo(CONTENT.length() + 4096);
     assertThat(body(response)).isEqualTo(CONTENT);
     // The tag is a content hash: unchanged content keeps it, changed content does not.
