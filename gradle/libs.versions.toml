@@ -35,7 +35,7 @@ jakarta-transaction = "2.0.1"
 jakarta-persistence = "3.2.0"
 hibernate = "7.4.16.Final"
 # Test/example-only providers: a real JDBC driver and pool, and a real JTA coordinator.
-h2 = "2.3.232"
+h2 = "2.5.252"
 hikari = "7.0.2"
 narayana = "7.3.4.Final"
 # Test/example-only: Narayana's provided SPI that its JTA artifact expects at run time.
