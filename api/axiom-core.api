@@ -1008,6 +1008,8 @@ public final class com.jsgalactic.axiom.http.Request {
     descriptor: ()Z
   public com.jsgalactic.axiom.http.Body body();
     descriptor: ()Lcom/jsgalactic/axiom/http/Body;
+  public com.jsgalactic.axiom.http.Request withAdditionalHeader(java.lang.String, java.lang.String);
+    descriptor: (Ljava/lang/String;Ljava/lang/String;)Lcom/jsgalactic/axiom/http/Request;
   public com.jsgalactic.axiom.http.Request withBody(com.jsgalactic.axiom.http.Body);
     descriptor: (Lcom/jsgalactic/axiom/http/Body;)Lcom/jsgalactic/axiom/http/Request;
   public com.jsgalactic.axiom.http.Request withHeaders(java.util.Map<java.lang.String, java.lang.String>);
@@ -1040,6 +1042,8 @@ public final class com.jsgalactic.axiom.http.Request {
     descriptor: ()Ljava/lang/String;
   public java.net.InetSocketAddress remoteAddress();
     descriptor: ()Ljava/net/InetSocketAddress;
+  public java.util.List<java.lang.String> headerValues(java.lang.String);
+    descriptor: (Ljava/lang/String;)Ljava/util/List;
   public java.util.List<java.lang.String> queryAll(java.lang.String);
     descriptor: (Ljava/lang/String;)Ljava/util/List;
   public java.util.Map<java.lang.String, java.lang.String> headers();
@@ -1067,6 +1071,8 @@ public final class com.jsgalactic.axiom.http.Response {
     descriptor: (Ljava/util/function/UnaryOperator;)Lcom/jsgalactic/axiom/http/Response;
   public com.jsgalactic.axiom.http.Response onStreamEnd(java.util.function.Consumer<com.jsgalactic.axiom.http.StreamOutcome>);
     descriptor: (Ljava/util/function/Consumer;)Lcom/jsgalactic/axiom/http/Response;
+  public com.jsgalactic.axiom.http.Response withAdditionalHeader(java.lang.String, java.lang.String);
+    descriptor: (Ljava/lang/String;Ljava/lang/String;)Lcom/jsgalactic/axiom/http/Response;
   public com.jsgalactic.axiom.http.Response withHeader(java.lang.String, java.lang.String);
     descriptor: (Ljava/lang/String;Ljava/lang/String;)Lcom/jsgalactic/axiom/http/Response;
   public com.jsgalactic.axiom.http.Response withLocation(java.lang.String);
@@ -1089,6 +1095,8 @@ public final class com.jsgalactic.axiom.http.Response {
     descriptor: ()Ljava/lang/String;
   public java.time.Duration streamLifetime();
     descriptor: ()Ljava/time/Duration;
+  public java.util.List<java.lang.String> headerValues(java.lang.String);
+    descriptor: (Ljava/lang/String;)Ljava/util/List;
   public java.util.Map<java.lang.String, java.lang.String> headers();
     descriptor: ()Ljava/util/Map;
   public java.util.function.Consumer<com.jsgalactic.axiom.http.StreamOutcome> streamEndObserver();

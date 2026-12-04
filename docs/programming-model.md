@@ -167,7 +167,10 @@ A handler returns an object or throws an exception:
 validated Location, `ctx.redirect(303, "/next")` a redirect, and `ctx.noContent()`
 a 204; [errors](errors.md#success-responses) lists the patterns per status. An explicit `Response.of(status, body)` can use
 `withHeader(name, value)` to create a modified copy. Headers are immutable and
-case-insensitive, with one value per name; repeated headers are not modeled yet.
+case-insensitive. `withHeader` replaces a name; `withAdditionalHeader(name, value)` keeps
+earlier values and appends another, and `headerValues(name)` reads them all. Use it for
+multi-valued fields such as `Set-Cookie`, `Cache-Control` and `Link`; a listener writes every
+value, and a repeated request field is available to handlers in the same order.
 Final statuses range from 200 through 599; 204, 205, and 304 reject non-null bodies.
 After `ctx.status(204)` (or 205, 304), returning or mapping a body fails with an
 `IllegalStateException` naming the route and status instead of a generic error.

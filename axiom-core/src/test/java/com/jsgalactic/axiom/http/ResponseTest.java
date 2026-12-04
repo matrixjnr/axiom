@@ -32,6 +32,20 @@ class ResponseTest {
         .isInstanceOf(UnsupportedOperationException.class);
   }
 
+  @Test
+  void additionalHeadersKeepEveryValueAndReplacementClearsThem() {
+    var original = Response.of(200, "hello").withHeader("Set-Cookie", "a=1");
+    var updated = original.withAdditionalHeader("set-cookie", "b=2");
+    assertThat(updated.headerValues("SET-COOKIE")).containsExactly("a=1", "b=2");
+    assertThat(updated.headers()).containsEntry("Set-Cookie", "a=1");
+    assertThat(original.headerValues("Set-Cookie")).containsExactly("a=1");
+    assertThat(updated.withHeader("Set-Cookie", "c=3").headerValues("set-cookie"))
+        .containsExactly("c=3");
+    assertThat(updated.headerValues("Missing")).isEmpty();
+    assertThatThrownBy(() -> updated.withAdditionalHeader("Set-Cookie", "bad\nvalue"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"\r", "\n", "\u0000", "\u007f"})
   void rejectsHeaderControlCharacters(String control) {
