@@ -50,8 +50,11 @@ entry, which unpredictability would not improve.
 
 The default budget is ten seconds. Configure `app.requestTimeout(Duration)` before
 startup; positive budgets up to one day are supported and configuration freezes
-with the routes. All listeners share this configuration. Per-route request-timeout
-overrides are not implemented yet; per-route admission and stream limits are
+with the routes. All listeners share this configuration. A route can override it
+with `app.requestTimeout(route, Duration)`; both longer and shorter budgets are
+accepted and apply from the moment the request context is created, before the body
+is read or a handler runs. `app.requestTimeout(route)` returns the effective budget
+for that route. Per-route admission and stream limits are configured the same way
 ([admission](admission.md)).
 
 For HTTP, the budget starts when validated request headers are adapted, before

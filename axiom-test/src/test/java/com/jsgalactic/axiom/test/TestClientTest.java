@@ -73,6 +73,29 @@ class TestClientTest {
   }
 
   @Test
+  void appliesPerRouteRequestTimeouts() throws Exception {
+    var app = Axiom.create();
+    app.requestTimeout(Duration.ofSeconds(5));
+    var slow =
+        app.get(
+            "/slow",
+            ctx -> {
+              new CountDownLatch(1).await();
+              return "never";
+            });
+    var normal = app.get("/normal", ctx -> "ok");
+    app.requestTimeout(slow, Duration.ofMillis(50));
+    assertThat(app.requestTimeout(slow)).isEqualTo(Duration.ofMillis(50));
+    assertThat(app.requestTimeout(normal)).isEqualTo(Duration.ofSeconds(5));
+    try (var client = TestClient.start(app)) {
+      assertProblem(client.get("/slow"), 504, "gateway_timeout");
+      assertThat(client.get("/normal").body()).isEqualTo("ok");
+    }
+    assertThatIllegalStateException()
+        .isThrownBy(() -> app.requestTimeout(normal, Duration.ofSeconds(1)));
+  }
+
+  @Test
   void failsWhereTheTransportWouldAnswer500() throws Exception {
     var app = Axiom.create();
     app.get("/object", ctx -> List.of("not serializable"));

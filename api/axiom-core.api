@@ -47,6 +47,8 @@ public interface com.jsgalactic.axiom.application.Application extends com.jsgala
     descriptor: (Ljava/lang/Runnable;)Lcom/jsgalactic/axiom/application/Application;
   public abstract com.jsgalactic.axiom.application.Application recognizeMethods(java.lang.String...);
     descriptor: ([Ljava/lang/String;)Lcom/jsgalactic/axiom/application/Application;
+  public abstract com.jsgalactic.axiom.application.Application requestTimeout(com.jsgalactic.axiom.routing.Route, java.time.Duration);
+    descriptor: (Lcom/jsgalactic/axiom/routing/Route;Ljava/time/Duration;)Lcom/jsgalactic/axiom/application/Application;
   public abstract com.jsgalactic.axiom.application.Application requestTimeout(java.time.Duration);
     descriptor: (Ljava/time/Duration;)Lcom/jsgalactic/axiom/application/Application;
   public abstract com.jsgalactic.axiom.application.Application start();
@@ -87,6 +89,8 @@ public interface com.jsgalactic.axiom.application.Application extends com.jsgala
     descriptor: ()I
   public abstract java.time.Duration requestTimeout();
     descriptor: ()Ljava/time/Duration;
+  public abstract java.time.Duration requestTimeout(com.jsgalactic.axiom.routing.Route);
+    descriptor: (Lcom/jsgalactic/axiom/routing/Route;)Ljava/time/Duration;
   public abstract java.util.List<com.jsgalactic.axiom.routing.Route> routes();
     descriptor: ()Ljava/util/List;
   public abstract java.util.Optional<com.jsgalactic.axiom.application.ManagementOptions> management();
