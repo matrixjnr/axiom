@@ -60,6 +60,7 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
@@ -693,8 +694,16 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
       return false;
     }
     var fields = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
-    for (var header : headers) {
-      fields.merge(header.getKey(), header.getValue(), (first, next) -> first + ", " + next);
+    var duplicates = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    for (var name : headers.names()) {
+      var values = headers.getAll(name);
+      for (int i = 0; i < values.size(); i++) {
+        if (i == 0) {
+          fields.put(name, values.get(i));
+        } else {
+          duplicates.computeIfAbsent(name, ignored -> new ArrayList<>()).add(values.get(i));
+        }
+      }
     }
     if (coding != null) {
       // A handler sees the decoded representation, never the wire coding.
@@ -726,6 +735,11 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
               .withHeaders(fields)
               .withRemoteAddress(peer)
               .withTls(secure(ctx));
+      for (var entry : duplicates.entrySet()) {
+        for (var value : entry.getValue()) {
+          prepared = prepared.withAdditionalHeader(entry.getKey(), value);
+        }
+      }
     } catch (IllegalArgumentException invalid) {
       // An upgrade whose target cannot be routed was answered 501 before WebSocket existed.
       fail(ctx, upgradeRequested ? 501 : 400);
@@ -1409,8 +1423,20 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     if (bytes == null || !ResponseSerialization.headersSendable(response.headers())) {
       return error(500, exchange);
     }
+    var additional = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    for (var name : response.headers().keySet()) {
+      var values = response.headerValues(name);
+      if (values.size() > 1) {
+        additional.put(name, values.subList(1, values.size()));
+      }
+    }
     return new WireResponse(
-        response.status(), response.headers(), bytes, closeRequested(response.headers()), false);
+        response.status(),
+        response.headers(),
+        additional,
+        bytes,
+        closeRequested(response.headers()),
+        false);
   }
 
   /**
@@ -1474,7 +1500,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
           .headers()
           .forEach((name, value) -> {
             if (!omitted.contains(name.toLowerCase(Locale.ROOT))) {
-              message.headers().set(name, value);
+              for (var headerValue : response.headerValues(name)) {
+                message.headers().add(name, headerValue);
+              }
             }
           });
       if (encoding != null) {
@@ -1933,7 +1961,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
         .headers()
         .forEach((name, value) -> {
           if (!omitted.contains(name.toLowerCase(Locale.ROOT))) {
-            message.headers().set(name, value);
+            for (var headerValue : response.headerValues(name)) {
+              message.headers().add(name, headerValue);
+            }
           }
         });
     // HTTP/1.0 has no chunked coding: the body is delimited by closing the connection.
@@ -2021,6 +2051,7 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
     return new WireResponse(
         status,
         Map.of("Content-Type", Problems.MEDIA_TYPE),
+        Map.of(),
         Problems.body(
             status, HttpStatus.defaultCode(status), exchange.execution().requestId(), List.of()),
         true,
@@ -2317,13 +2348,37 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
   private record WireResponse(
       int status,
       Map<String, String> headers,
+      Map<String, List<String>> additional,
       byte[] body,
       boolean close,
       boolean streamed,
       boolean framework) {
     WireResponse(
         int status, Map<String, String> headers, byte[] body, boolean close, boolean streamed) {
-      this(status, headers, body, close, streamed, false);
+      this(status, headers, Map.of(), body, close, streamed, false);
+    }
+
+    WireResponse(
+        int status,
+        Map<String, String> headers,
+        Map<String, List<String>> additional,
+        byte[] body,
+        boolean close,
+        boolean streamed) {
+      this(status, headers, additional, body, close, streamed, false);
+    }
+
+    List<String> headerValues(String name) {
+      var all = new ArrayList<String>();
+      var first = headers.get(name);
+      if (first != null) {
+        all.add(first);
+      }
+      var extra = additional.get(name);
+      if (extra != null) {
+        all.addAll(extra);
+      }
+      return List.copyOf(all);
     }
   }
 }

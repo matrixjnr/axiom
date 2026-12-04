@@ -45,6 +45,7 @@ public final class Request {
   private final String path;
   private final String query;
   private final Map<String, String> headers;
+  private final Map<String, List<String>> additional;
   private final Body body;
   private final InetSocketAddress remoteAddress;
   private final boolean tls;
@@ -167,6 +168,18 @@ public final class Request {
       Body body,
       InetSocketAddress remoteAddress,
       boolean tls) {
+    this(method, path, query, headers, body, remoteAddress, tls, Map.of());
+  }
+
+  private Request(
+      String method,
+      String path,
+      String query,
+      Map<String, String> headers,
+      Body body,
+      InetSocketAddress remoteAddress,
+      boolean tls,
+      Map<String, List<String>> additional) {
     Objects.requireNonNull(method, "method");
     Objects.requireNonNull(path, "path");
     Objects.requireNonNull(query, "query");
@@ -205,10 +218,23 @@ public final class Request {
       });
       headers = Collections.unmodifiableMap(copy);
     }
+    var extra = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    additional.forEach((name, values) -> {
+      if (!TOKEN.matcher(name).matches()) {
+        throw new IllegalArgumentException("Invalid request header");
+      }
+      for (var value : values) {
+        if (value.chars().anyMatch(c -> (c < 32 && c != '\t') || c == 127)) {
+          throw new IllegalArgumentException("Invalid request header");
+        }
+      }
+      extra.put(name, List.copyOf(values));
+    });
     this.method = method;
     this.path = path;
     this.query = query;
     this.headers = headers;
+    this.additional = Collections.unmodifiableMap(extra);
     this.body = body;
     this.remoteAddress = remoteAddress;
     this.tls = tls;
@@ -290,6 +316,7 @@ public final class Request {
         && path.equals(that.path)
         && query.equals(that.query)
         && headers.equals(that.headers)
+        && additional.equals(that.additional)
         && body.equals(that.body)
         && Objects.equals(remoteAddress, that.remoteAddress);
   }
@@ -303,6 +330,10 @@ public final class Request {
     for (var entry : headers.entrySet()) {
       headersHash +=
           entry.getKey().toLowerCase(Locale.ROOT).hashCode() ^ entry.getValue().hashCode();
+    }
+    for (var entry : additional.entrySet()) {
+      headersHash +=
+          entry.getKey().toLowerCase(Locale.ROOT).hashCode() + entry.getValue().hashCode();
     }
     result = 31 * result + headersHash;
     result = 31 * result + body.hashCode();
@@ -318,6 +349,53 @@ public final class Request {
    */
   public Optional<String> header(String name) {
     return Optional.ofNullable(headers.get(Objects.requireNonNull(name, "name")));
+  }
+
+  /**
+   * Returns all values of a header, including those added with {@link #withAdditionalHeader}.
+   *
+   * @param name header name, matched case-insensitively
+   * @return immutable list of values in the order they were added; empty when the header is absent
+   */
+  public List<String> headerValues(String name) {
+    Objects.requireNonNull(name, "name");
+    var all = new ArrayList<String>();
+    var first = headers.get(name);
+    if (first != null) {
+      all.add(first);
+    }
+    var extra = additional.get(name);
+    if (extra != null) {
+      all.addAll(extra);
+    }
+    return List.copyOf(all);
+  }
+
+  /**
+   * Returns a copy with one more value for a header, keeping any existing values. Use this for
+   * multi-valued fields such as {@code Cookie} and {@code Accept}. {@link #withHeaders} replaces
+   * all values.
+   *
+   * @param name HTTP header token
+   * @param value header value without control characters (horizontal tabs are allowed)
+   * @return request with the additional value
+   */
+  public Request withAdditionalHeader(String name, String value) {
+    Objects.requireNonNull(name, "name");
+    Objects.requireNonNull(value, "value");
+    if (!TOKEN.matcher(name).matches()
+        || value.chars().anyMatch(c -> (c < 32 && c != '\t') || c == 127)) {
+      throw new IllegalArgumentException("Invalid request header");
+    }
+    var copy = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+    copy.putAll(headers);
+    copy.putIfAbsent(name, value);
+    var extra = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    extra.putAll(additional);
+    var values = new ArrayList<>(extra.getOrDefault(name, List.of()));
+    values.add(value);
+    extra.put(name, values);
+    return new Request(method, path, query, copy, body, remoteAddress, tls, extra);
   }
 
   /**
@@ -362,7 +440,7 @@ public final class Request {
    * @return request with the body
    */
   public Request withBody(Body body) {
-    return new Request(method, path, query, headers, body, remoteAddress, tls);
+    return new Request(method, path, query, headers, body, remoteAddress, tls, additional);
   }
 
   /**
@@ -374,7 +452,7 @@ public final class Request {
    * @throws IllegalArgumentException for an unresolved address
    */
   public Request withRemoteAddress(InetSocketAddress remoteAddress) {
-    return new Request(method, path, query, headers, body, remoteAddress, tls);
+    return new Request(method, path, query, headers, body, remoteAddress, tls, additional);
   }
 
   /**
@@ -385,7 +463,7 @@ public final class Request {
    * @return request with the flag
    */
   public Request withTls(boolean tls) {
-    return new Request(method, path, query, headers, body, remoteAddress, tls);
+    return new Request(method, path, query, headers, body, remoteAddress, tls, additional);
   }
 
   /**

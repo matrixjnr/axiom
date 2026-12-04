@@ -40,6 +40,7 @@ public final class Response {
   private final int status;
   private final Object body;
   private final Map<String, String> headers;
+  private final Map<String, List<String>> additional;
 
   /**
    * The body of a streamed response: what writes it, the most bytes it may write, its own lifetime
@@ -86,6 +87,11 @@ public final class Response {
   }
 
   private Response(int status, Object body, Map<String, String> headers) {
+    this(status, body, headers, Map.of());
+  }
+
+  private Response(
+      int status, Object body, Map<String, String> headers, Map<String, List<String>> additional) {
     validateStatus(status);
     if ((status == 204 || status == 205 || status == 304) && body != null) {
       throw new IllegalArgumentException("Status " + status + " cannot carry a body");
@@ -95,6 +101,9 @@ public final class Response {
     var copy = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
     copy.putAll(headers);
     this.headers = Collections.unmodifiableMap(copy);
+    var extra = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    additional.forEach((name, values) -> extra.put(name, List.copyOf(values)));
+    this.additional = Collections.unmodifiableMap(extra);
   }
 
   /**
@@ -483,7 +492,57 @@ public final class Response {
     var copy = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
     copy.putAll(headers);
     copy.put(name, value);
-    return new Response(status, body, copy);
+    var extra = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    extra.putAll(additional);
+    extra.remove(name);
+    return new Response(status, body, copy, extra);
+  }
+
+  /**
+   * Returns all values of a header, including those added with {@link #withAdditionalHeader}.
+   *
+   * @param name HTTP header token
+   * @return immutable list of values in the order they were added; empty when the header is absent
+   */
+  public List<String> headerValues(String name) {
+    Objects.requireNonNull(name, "name");
+    var all = new ArrayList<String>();
+    var first = headers.get(name);
+    if (first != null) {
+      all.add(first);
+    }
+    var extra = additional.get(name);
+    if (extra != null) {
+      all.addAll(extra);
+    }
+    return List.copyOf(all);
+  }
+
+  /**
+   * Returns a copy with one more value for a header, keeping any existing values. Use this for
+   * multi-valued fields such as {@code Set-Cookie}, {@code Cache-Control} and {@code Link}. {@link
+   * #withHeader} still replaces all values.
+   *
+   * @param name HTTP header token
+   * @param value header value without control characters (horizontal tabs are allowed)
+   * @return a response with the additional value
+   */
+  public Response withAdditionalHeader(String name, String value) {
+    Objects.requireNonNull(name, "name");
+    Objects.requireNonNull(value, "value");
+    if (!TOKEN.matcher(name).matches()
+        || value.chars().anyMatch(c -> (c < 32 && c != '\t') || c == 127)) {
+      throw new IllegalArgumentException("Invalid response header");
+    }
+    var copy = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+    copy.putAll(headers);
+    copy.putIfAbsent(name, value);
+    var extra = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    extra.putAll(additional);
+    var values = new ArrayList<>(extra.getOrDefault(name, List.of()));
+    values.add(value);
+    extra.put(name, values);
+    return new Response(status, body, copy, extra);
   }
 
   @Override
@@ -491,6 +550,7 @@ public final class Response {
     return other instanceof Response that
         && status == that.status
         && headers.equals(that.headers)
+        && additional.equals(that.additional)
         && (body instanceof byte[] bytes && that.body instanceof byte[] thatBytes
             ? Arrays.equals(bytes, thatBytes)
             : Objects.equals(body, that.body));
@@ -503,6 +563,10 @@ public final class Response {
       // Header names compare case-insensitively, so they must hash that way too.
       headerHash +=
           header.getKey().toLowerCase(Locale.ROOT).hashCode() ^ header.getValue().hashCode();
+    }
+    for (var header : additional.entrySet()) {
+      headerHash +=
+          header.getKey().toLowerCase(Locale.ROOT).hashCode() + header.getValue().hashCode();
     }
     int bodyHash = body instanceof byte[] bytes ? Arrays.hashCode(bytes) : Objects.hashCode(body);
     return 31 * (31 * status + headerHash) + bodyHash;
