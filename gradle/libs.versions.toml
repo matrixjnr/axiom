@@ -26,7 +26,7 @@ micrometer = "1.18.0"
 # grpc-netty-shaded, so it cannot clash with the unshaded Netty of axiom-http.
 grpc = "1.86.0"
 # Aligned with grpc-protobuf 1.86.0.
-protobuf = "3.25.9"
+protobuf = "4.36.2"
 # Adapter dependency: graphql-java and its own transitive libraries stay inside axiom-graphql.
 graphql-java = "26.2"
 # Adapter dependency: only the JTA API is pinned here; an actual transaction manager is application-owned.
