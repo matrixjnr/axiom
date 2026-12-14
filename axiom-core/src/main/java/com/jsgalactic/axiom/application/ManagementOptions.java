@@ -1,5 +1,6 @@
 package com.jsgalactic.axiom.application;
 
+import com.jsgalactic.axiom.context.Middleware;
 import com.jsgalactic.axiom.lifecycle.TlsOptions;
 import java.util.Objects;
 import java.util.Optional;
@@ -37,6 +38,7 @@ public final class ManagementOptions {
   private final int port;
   private final boolean tls;
   private final TlsOptions tlsOptions;
+  private final Middleware metricsAccess;
   private final boolean allowWildcardBind;
   private final int maxRequestBody;
   private final int maxResponseBytes;
@@ -46,6 +48,7 @@ public final class ManagementOptions {
     port = b.port;
     tls = b.tls;
     tlsOptions = b.tlsOptions;
+    metricsAccess = b.metricsAccess;
     allowWildcardBind = b.allowWildcardBind;
     maxRequestBody = b.maxRequestBody;
     maxResponseBytes = b.maxResponseBytes;
@@ -82,6 +85,7 @@ public final class ManagementOptions {
     b.port = port;
     b.tls = tls;
     b.tlsOptions = tlsOptions;
+    b.metricsAccess = metricsAccess;
     b.allowWildcardBind = allowWildcardBind;
     b.maxRequestBody = maxRequestBody;
     b.maxResponseBytes = maxResponseBytes;
@@ -120,6 +124,16 @@ public final class ManagementOptions {
   }
 
   /**
+   * Returns the middleware guarding the metrics scrape, when one was set. Health probes are never
+   * guarded, so orchestrator probes keep working.
+   *
+   * @return the access policy for {@code /metrics}, or empty for an open scrape
+   */
+  public Optional<Middleware> metricsAccess() {
+    return Optional.ofNullable(metricsAccess);
+  }
+
+  /**
    * @return whether a wildcard bind address is accepted
    */
   public boolean allowWildcardBind() {
@@ -151,6 +165,8 @@ public final class ManagementOptions {
         + tls
         + ", tlsOptions="
         + (tlsOptions == null ? "reuse" : "explicit")
+        + ", metricsAccess="
+        + (metricsAccess == null ? "none" : "set")
         + ", allowWildcardBind="
         + allowWildcardBind
         + ", maxRequestBody="
@@ -169,6 +185,7 @@ public final class ManagementOptions {
     private int port;
     private boolean tls;
     private TlsOptions tlsOptions;
+    private Middleware metricsAccess;
     private boolean allowWildcardBind;
     private int maxRequestBody = MAX_BODY_BYTES;
     private int maxResponseBytes = MAX_RESPONSE_BYTES;
@@ -229,6 +246,20 @@ public final class ManagementOptions {
      */
     public Builder tls(TlsOptions options) {
       tlsOptions = options;
+      return this;
+    }
+
+    /**
+     * Guards the metrics scrape with application middleware. The health probes stay open, so
+     * orchestrator probes never need credentials; only {@code /metrics} runs this policy. Use any
+     * core middleware, for example {@code Security.of(authenticator).hasRole("ops")} from {@code
+     * axiom-security}, a Bearer check, or mTLS through {@link #tls(TlsOptions)}.
+     *
+     * @param middleware access policy for {@code /metrics}; null leaves the scrape open
+     * @return this builder
+     */
+    public Builder metricsAccess(Middleware middleware) {
+      metricsAccess = middleware;
       return this;
     }
 

@@ -99,8 +99,9 @@ probes come from `Health` instances built for the application; `/metrics` calls
 middleware or user handler is registered there, and the answers are small and opaque.
 Binding is loopback by default: a wildcard address is refused unless
 `allowWildcardBind(true)` is set, and a non-private address is logged as a warning.
-Because there is no authentication on this port, keep it on a loopback or private
-network; `tls(true)` reuses the first application listener's TLS material and requires
+Because there is no authentication on this port by default, keep it on a loopback or
+private network; if the metrics scrape needs auth, `metricsAccess(Middleware)` guards only
+`/metrics` while health probes stay open; `tls(true)` reuses the first application listener's TLS material and requires
 that listener to have TLS configured. For a different certificate, management ACL or
 client-authentication policy, pass `TlsOptions` to `tls(...)`: that material is used
 instead of the application's, and a plain application listener is then allowed. Request
