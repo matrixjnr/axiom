@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use vector branding only: README and the branding guide now reference `logo.svg` and `wordmark.svg`, and the raster exports were removed. The repository no longer contains generated binary assets beyond the Gradle wrapper.
 - Model repeated header values. `withAdditionalHeader(name, value)` appends a value while `withHeader` still replaces, and `headerValues(name)` returns every value in order. Listeners write repeated request and response fields, so `Set-Cookie`, `Cache-Control` and `Link` no longer need a single-value workaround. See `docs/programming-model.md`. **Binary incompatible (pre-release):** `Request` and `Response` gained `headerValues(String)` and `withAdditionalHeader(String, String)`.
 - Allow per-route request deadlines. `Application.requestTimeout(route, Duration)` sets a route-specific budget before startup (shorter or longer than the default), and `requestTimeout(route)` returns the effective value. Listeners, `TestClient` and in-memory calls apply it when the request context is created, before the body is read or a handler runs. See `docs/execution.md#deadline-boundary`. **Binary incompatible (pre-release):** `Application` gained `requestTimeout(Route, Duration)` and `requestTimeout(Route)`.
 - Accept single-digit days in HTTP date parsing. RFC 1123 formats `Tue, 1 Dec 2026 …` and the obsolete `Tuesday, 1-Dec-26 …` are now parsed for `If-Modified-Since` and `If-Unmodified-Since`, so file responses get 304 on the first day of a month. `StaticFilesTest` no longer assumes a two-digit day.
