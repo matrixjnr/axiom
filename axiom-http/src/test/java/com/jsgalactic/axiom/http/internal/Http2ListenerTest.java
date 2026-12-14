@@ -276,14 +276,17 @@ class Http2ListenerTest {
   }
 
   @Test
-  void anH2EnabledListenerStillServesHttp11AndRefusesH2cUpgrade() throws Exception {
+  void anH2EnabledListenerStillServesHttp11AndIgnoresAnH2cUpgradeOffer() throws Exception {
     try (var fixture = new Fixture()) {
       fixture.app.get("/", ctx -> "ok");
       var server = listen(fixture, H2);
       try (var wire = new Wire(server)) {
         assertThat(wire.get("/").text()).isEqualTo("ok");
+        // RFC 9113: a server that does not switch protocols simply answers as HTTP/1.1.
         wire.write("GET / HTTP/1.1\r\nHost: a\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n\r\n");
-        assertThat(wire.read(false).status()).isEqualTo(501);
+        var reply = wire.read(false);
+        assertThat(reply.status()).isEqualTo(200);
+        assertThat(reply.text()).isEqualTo("ok");
       }
     }
   }

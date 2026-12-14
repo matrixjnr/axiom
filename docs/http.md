@@ -458,7 +458,9 @@ HTTP/2; a client that negotiates `http/1.1` or offers no ALPN gets HTTP/1.1 on t
 1.2 remains the minimum (HTTP/2 requires at least 1.2), and cipher policy, the handshake timeout
 and certificate reload are unchanged. On a cleartext listener the first bytes choose the protocol:
 the HTTP/2 client preface selects h2c prior knowledge, and anything else selects HTTP/1.x. An
-HTTP/1.1 `Upgrade: h2c` request is **not** supported and is answered 501 as before.
+HTTP/1.1 `Upgrade: h2c` offer is **not** honored: it is ignored and the request is answered
+normally as HTTP/1.1 (RFC 9113 allows a server not to switch protocols), so ordinary clients such
+as `java.net.http.HttpClient` work without being configured for HTTP/1.1.
 
 ```java
 var options = ListenerOptions.builder().http2(true).build();

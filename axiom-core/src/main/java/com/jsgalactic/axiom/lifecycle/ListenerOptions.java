@@ -538,7 +538,8 @@ public final class ListenerOptions {
      * offers {@code h2} followed by {@code http/1.1}: a client that negotiates {@code h2} speaks
      * HTTP/2 and one that negotiates or falls back to {@code http/1.1} speaks HTTP/1.1. On a
      * cleartext listener, a connection starting with the HTTP/2 client preface speaks HTTP/2; all
-     * other connections speak HTTP/1.1. An HTTP/1.1 {@code Upgrade} to h2c is not supported.
+     * other connections speak HTTP/1.1. An HTTP/1.1 {@code Upgrade} to h2c is not honored: the
+     * offer is ignored and the request is served as HTTP/1.1.
      *
      * <p>This is a transport choice only. Both protocols use the same routes, handlers, codecs,
      * execution limits, body budgets, deadlines, error mapping and shutdown behavior. Requests keep

@@ -713,7 +713,9 @@ final class HttpConnection extends SimpleChannelInboundHandler<HttpObject> {
             HttpHeaderNames.TRANSFER_ENCODING.toString(), HttpHeaderValues.CHUNKED.toString());
       }
     }
-    boolean upgradeRequested = headers.contains(HttpHeaderNames.UPGRADE);
+    // Only a WebSocket offer asks for a protocol switch. Other Upgrade offers (h2c) are ignored
+    // and the request is served as HTTP/1.1, as RFC 9113 allows.
+    boolean upgradeRequested = token(headers, HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET);
     if (upgradeRequested && coding != null) {
       fail(ctx, 415);
       return false;
