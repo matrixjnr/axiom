@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add measured memory and startup tuning guidance to the production guide: lower `-Xms`, size `-Xmx`, SerialGC for small services, `ioThreads` tuning and AppCDS (startup 1.12–1.15 s to 0.79–0.93 s, RSS 83 to 75 MiB). The section reports the harness numbers as indicative only. See `docs/production.md#memory-and-startup-tuning`.
 - Ignore an HTTP/1.1 `Upgrade: h2c` offer instead of answering 501. RFC 9113 lets a server decline the switch, and ordinary clients such as a default `java.net.http.HttpClient` offer it on cleartext connections, so they now receive a normal HTTP/1.1 response. WebSocket upgrades are unchanged. See `docs/http.md#http2`.
 - Allow access control on the management metrics scrape. `ManagementOptions.Builder.metricsAccess(Middleware)` guards only `/metrics` (health probes stay open for orchestrators), so an operator can require a Bearer token, Basic auth, an Axiom security policy or mTLS without making probes undependable. See `docs/observability.md#management-listener`. **Binary incompatible (pre-release):** `ManagementOptions` gained `metricsAccess()` and its `Builder` gained `metricsAccess(Middleware)`.
 - Add a production operations guide covering the runtime baseline, environment configuration, TLS and proxies, management-port exposure, Kubernetes lifecycle and probes, capacity limits, observability wiring, application-owned data access, the pre-1.0 versioning and support policy, an upgrade procedure and a security checklist. See `docs/production.md`.
