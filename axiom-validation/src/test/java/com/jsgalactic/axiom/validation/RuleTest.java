@@ -104,6 +104,21 @@ class RuleTest {
   }
 
   @Test
+  void positiveAndNonNegativeHandleFractionsAndNan() {
+    assertThat(Rule.positive().code()).isEqualTo("positive");
+    assertThat(Rule.nonNegative().code()).isEqualTo("non_negative");
+    assertThat(Rule.positive().test(new BigDecimal("0.01"))).isTrue();
+    assertThat(Rule.positive().test(0)).isFalse();
+    assertThat(Rule.positive().test(new BigDecimal("0"))).isFalse();
+    assertThat(Rule.positive().test(-1)).isFalse();
+    assertThat(Rule.positive().test(Double.NaN)).isFalse();
+    assertThat(Rule.positive().test(null)).isTrue();
+    assertThat(Rule.nonNegative().test(0)).isTrue();
+    assertThat(Rule.nonNegative().test(new BigDecimal("-0.01"))).isFalse();
+    assertThat(Rule.nonNegative().test(Double.NaN)).isFalse();
+  }
+
+  @Test
   void patternMatchesWholeInputAndRefusesOverlongInputWithoutMatching() {
     var sku = pattern("[A-Z]{3}-[0-9]{4}");
     assertThat(sku.code()).isEqualTo("pattern");
