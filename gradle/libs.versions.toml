@@ -33,7 +33,7 @@ graphql-java = "26.2"
 jakarta-transaction = "2.0.1"
 # Adapter dependencies: Jakarta Persistence stays inside axiom-jpa; a provider resolves for tests only.
 jakarta-persistence = "3.2.0"
-hibernate = "7.4.16.Final"
+hibernate = "7.4.18.Final"
 # Test/example-only providers: a real JDBC driver and pool, and a real JTA coordinator.
 h2 = "2.5.252"
 hikari = "7.1.0"
