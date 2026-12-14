@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.jsgalactic.axiom.application.Application;
 import com.jsgalactic.axiom.application.ManagementOptions;
+import com.jsgalactic.axiom.error.UnauthorizedException;
 import com.jsgalactic.axiom.observability.Health;
 import com.jsgalactic.axiom.observability.Metrics;
 import java.io.IOException;
@@ -138,6 +139,36 @@ class ManagementListenerTest {
       }
     } finally {
       occupied.close();
+    }
+  }
+
+  @Test
+  void metricsAccessGuardsOnlyTheScrape() throws Exception {
+    try (var fixture = new Fixture()) {
+      var app = fixture.app;
+      app.management(
+              ManagementOptions.builder()
+                  .port(0)
+                  .metricsAccess((ctx, next) -> {
+                    if (!"ops".equals(ctx.request().header("X-Ops-Token").orElse(null))) {
+                      throw new UnauthorizedException("Bearer realm=\"management\"");
+                    }
+                    return next.run();
+                  })
+                  .build())
+          .metrics(new TextMetrics());
+      Health.builder(app).build();
+      fixture.listen();
+      var management = app.managementServer().orElseThrow();
+      try (var wire = new Wire(management)) {
+        assertThat(wire.get("/metrics").status()).isEqualTo(401);
+        // Probes stay open for orchestrators.
+        assertThat(wire.get("/health/live").status()).isEqualTo(200);
+        wire.write("GET /metrics HTTP/1.1\r\nHost: a\r\nX-Ops-Token: ops\r\n\r\n");
+        var scrape = wire.read(false);
+        assertThat(scrape.status()).isEqualTo(200);
+        assertThat(scrape.text()).isEqualTo(EXPOSITION);
+      }
     }
   }
 

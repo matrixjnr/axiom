@@ -149,6 +149,8 @@ public final class com.jsgalactic.axiom.application.ManagementOptions {
     descriptor: ()Ljava/lang/String;
   public java.lang.String toString();
     descriptor: ()Ljava/lang/String;
+  public java.util.Optional<com.jsgalactic.axiom.context.Middleware> metricsAccess();
+    descriptor: ()Ljava/util/Optional;
   public java.util.Optional<com.jsgalactic.axiom.lifecycle.TlsOptions> tlsOptions();
     descriptor: ()Ljava/util/Optional;
   public static com.jsgalactic.axiom.application.ManagementOptions of(int);
@@ -178,6 +180,8 @@ public static final class com.jsgalactic.axiom.application.ManagementOptions$Bui
     descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
   public com.jsgalactic.axiom.application.ManagementOptions$Builder maxResponseBytes(int);
     descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
+  public com.jsgalactic.axiom.application.ManagementOptions$Builder metricsAccess(com.jsgalactic.axiom.context.Middleware);
+    descriptor: (Lcom/jsgalactic/axiom/context/Middleware;)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
   public com.jsgalactic.axiom.application.ManagementOptions$Builder port(int);
     descriptor: (I)Lcom/jsgalactic/axiom/application/ManagementOptions$Builder;
   public com.jsgalactic.axiom.application.ManagementOptions$Builder tls(boolean);

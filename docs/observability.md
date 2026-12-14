@@ -320,7 +320,11 @@ so the endpoint stays small.
 `0.0.0.0` or `::` is refused at startup unless `allowWildcardBind(true)` is set
 explicitly; a non-private address logs a warning. Prefer a loopback or private address
 and restrict the port to your monitoring network: there is no authentication middleware
-on this listener by design. `tls(true)` serves HTTPS with the TLS material of the first
+on this listener by design, and health probes are never guarded. If the scrape itself
+must be authenticated, pass core middleware with
+`ManagementOptions.Builder.metricsAccess(...)`; only `/metrics` runs it, so orchestrator
+probes keep working. Any policy works, for example `Security.of(authenticator).hasRole("ops")`
+from `axiom-security`, a Bearer-token check, or mTLS. `tls(true)` serves HTTPS with the TLS material of the first
 application listener, which must itself have TLS configured. To secure diagnostics
 independently, pass `TlsOptions` to `ManagementOptions.Builder.tls(...)`; that certificate,
 protocol set and client-authentication policy are used instead of the application's, and

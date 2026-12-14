@@ -364,7 +364,16 @@ final class DefaultApplication implements Application, ExecutionAccess, WebSocke
       app.get(Health.READY_PATH, context -> managementProbe(Health.READY_PATH));
       app.get("/health/readiness", context -> managementProbe(Health.READY_PATH));
     }
-    app.get(ManagementOptions.METRICS_PATH, context -> managementMetrics(options));
+    // Only the scrape is guarded: probes must stay callable by orchestrators without credentials.
+    var metricsAccess = options.metricsAccess();
+    if (metricsAccess.isPresent()) {
+      app.get(
+          ManagementOptions.METRICS_PATH,
+          context -> managementMetrics(options),
+          metricsAccess.get());
+    } else {
+      app.get(ManagementOptions.METRICS_PATH, context -> managementMetrics(options));
+    }
     try {
       onClose(app::close);
     } catch (IllegalStateException closed) {

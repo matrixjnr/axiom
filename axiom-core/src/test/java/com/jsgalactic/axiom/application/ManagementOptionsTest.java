@@ -3,6 +3,7 @@ package com.jsgalactic.axiom.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.jsgalactic.axiom.context.Middleware;
 import com.jsgalactic.axiom.lifecycle.TlsOptions;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,8 @@ class ManagementOptionsTest {
     assertThat(options)
         .hasToString(
             "ManagementOptions[host=127.0.0.1, port=0, tls=false, tlsOptions=reuse,"
-                + " allowWildcardBind=false, maxRequestBody=65536, maxResponseBytes=65536]");
+                + " metricsAccess=none, allowWildcardBind=false, maxRequestBody=65536,"
+                + " maxResponseBytes=65536]");
   }
 
   @Test
@@ -75,10 +77,20 @@ class ManagementOptionsTest {
     assertThat(options.tlsOptions()).contains(tls);
     assertThat(options)
         .hasToString(
-            "ManagementOptions[host=127.0.0.1, port=0, tls=true, tlsOptions=explicit,"
+            "ManagementOptions[host=127.0.0.1, port=0, tls=true, tlsOptions=explicit, metricsAccess=none,"
                 + " allowWildcardBind=false, maxRequestBody=65536, maxResponseBytes=65536]");
     var copy = options.toBuilder().build();
     assertThat(copy.tlsOptions()).contains(tls);
     assertThat(options.toBuilder().tls((TlsOptions) null).build().tlsOptions()).isEmpty();
+  }
+
+  @Test
+  void metricsAccessIsOptionalAndCopied() {
+    Middleware middleware = (ctx, next) -> next.run();
+    var options = ManagementOptions.builder().metricsAccess(middleware).build();
+    assertThat(options.metricsAccess()).containsSame(middleware);
+    assertThat(options.toString()).contains("metricsAccess=set");
+    assertThat(options.toBuilder().build().metricsAccess()).containsSame(middleware);
+    assertThat(options.toBuilder().metricsAccess(null).build().metricsAccess()).isEmpty();
   }
 }
