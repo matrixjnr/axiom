@@ -109,6 +109,43 @@ The transport refuses work before admission when a connection or body budget is 
 (503), and admission answers 503 or queues within its bounds. Watch those 503s together
 with queue depth when sizing.
 
+## Memory and startup tuning
+
+Measured with an external harness on one shared Windows host (JDK 21, fixed 200 req/s,
+4 connections, 15 s per workload). These are indicative, not a capacity claim or a
+framework ranking: memory deltas are reliable, latency deltas are within noise. The
+baseline was `-Xms64m -Xmx256m`.
+
+| JVM setting | Startup | Idle RSS | RSS after load | plain p50/p95 µs | json p50/p95 µs |
+| --- | --- | --- | --- | --- | --- |
+| baseline | 0.91 s | 95.9 MiB | 129.1 MiB | 1771 / 3267 | 1543 / 2934 |
+| `-Xms16m` | 0.84 s | 83.8 MiB | 105.1 MiB | 1820 / 3169 | 1552 / 2894 |
+| `-Xms16m -Xmx128m` | 0.80 s | 83.7 MiB | 101.3 MiB | 1876 / 3197 | 1579 / 2955 |
+| `+ -XX:+UseSerialGC` | 0.86 s | 79.2 MiB | 94.4 MiB | 1949 / 3088 | 1851 / 3055 |
+| `+ ioThreads(2)` | 0.70 s | 80.9 MiB | 100.4 MiB | 1599 / 2451 | 1336 / 2360 |
+| `+ AppCDS` (two runs) | 0.79–0.93 s | 75.1 MiB | – | – | – |
+
+Native Memory Tracking at idle with the baseline showed 171 MiB committed: 64 MiB of
+pinned heap (the `-Xms` floor), 54 MiB of G1 structures for a 256 MiB max heap, 13 MiB
+of shared class space, 12 MiB of metaspace, 8 MiB of code and the rest malloc. The
+framework is not what dominates; the JVM floor and GC bookkeeping are.
+
+What this suggests:
+
+- **Do not pin a large `-Xms`.** The default (a small initial heap) already gives
+  ~12 MiB lower idle RSS and ~25 MiB after load than `-Xms64m`.
+- **Size `-Xmx` to the application.** It also shrinks G1's committed structures.
+- **Consider `-XX:+UseSerialGC` for small, latency-tolerant services**: the smallest
+  footprint and fewest threads (25 versus 38–40), with some latency cost in this run.
+- **Tune `ioThreads`.** The default is `max(2, processors)` for throughput-heavy
+  deployments; low-to-moderate traffic did better with 2 in this run. Use the listener
+  metrics to decide.
+- **Netty allocator arenas made no measurable difference** here; don't tune them without
+  evidence.
+- **AppCDS cuts startup by roughly 25% and RSS by ~8 MiB** after a one-time archive
+  generation (`-XX:ArchiveClassesAtExit=app.jsa`, then `-XX:SharedArchiveFile=app.jsa`).
+  Regenerate the archive when the JDK or the application changes.
+
 ## Observability
 
 - **Health:** `Health.builder(app).readiness("database", check)` (and `liveness`/`startup`) for
