@@ -130,7 +130,9 @@ subject, address) becomes a tag.
 
 These are outside what this module does, not planned work:
 
-- HTTP/1.1 `Upgrade` to h2c on a cleartext listener ([HTTP/2](http.md#http2) supports h2c prior knowledge only).
+- Switching a cleartext connection to HTTP/2 with an HTTP/1.1 `Upgrade: h2c` offer: the offer is
+  ignored and the request is served as HTTP/1.1 ([HTTP/2](http.md#http2) supports h2c prior
+  knowledge only).
 - OCSP stapling, certificate revocation checking and certificate transparency.
 - Encrypted private keys and traditional-format PEM keys; convert to unencrypted PKCS#8 or use an
   `sslContext` supplier.

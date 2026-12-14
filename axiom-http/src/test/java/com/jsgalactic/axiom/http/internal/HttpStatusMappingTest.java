@@ -39,8 +39,7 @@ class HttpStatusMappingTest {
             "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 999999999\r\n\r\n",
             413,
             "content_too_large"),
-        Arguments.of("GET /a/../b HTTP/1.1\r\nHost: a\r\n\r\n", 400, "bad_request"),
-        Arguments.of("GET / HTTP/1.1\r\nHost: a\r\nUpgrade: h2c\r\n\r\n", 501, "not_implemented"));
+        Arguments.of("GET /a/../b HTTP/1.1\r\nHost: a\r\n\r\n", 400, "bad_request"));
   }
 
   @ParameterizedTest(name = "[{index}] {1} {2}")

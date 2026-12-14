@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ignore an HTTP/1.1 `Upgrade: h2c` offer instead of answering 501. RFC 9113 lets a server decline the switch, and ordinary clients such as a default `java.net.http.HttpClient` offer it on cleartext connections, so they now receive a normal HTTP/1.1 response. WebSocket upgrades are unchanged. See `docs/http.md#http2`.
 - Add a production operations guide covering the runtime baseline, environment configuration, TLS and proxies, management-port exposure, Kubernetes lifecycle and probes, capacity limits, observability wiring, application-owned data access, the pre-1.0 versioning and support policy, an upgrade procedure and a security checklist. See `docs/production.md`.
 - Use vector branding only: README and the branding guide now reference `logo.svg` and `wordmark.svg`, and the raster exports were removed. The repository no longer contains generated binary assets beyond the Gradle wrapper.
 - Model repeated header values. `withAdditionalHeader(name, value)` appends a value while `withHeader` still replaces, and `headerValues(name)` returns every value in order. Listeners write repeated request and response fields, so `Set-Cookie`, `Cache-Control` and `Link` no longer need a single-value workaround. See `docs/programming-model.md`. **Binary incompatible (pre-release):** `Request` and `Response` gained `headerValues(String)` and `withAdditionalHeader(String, String)`.
