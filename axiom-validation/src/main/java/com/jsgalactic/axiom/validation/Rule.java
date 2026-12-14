@@ -263,6 +263,27 @@ public final class Rule<T> {
   }
 
   /**
+   * Requires a number greater than zero, compared exactly; NaN fails. Code {@code positive}.
+   * Accepts {@link BigDecimal} and other {@link Number} types through the common interface.
+   *
+   * @return the rule
+   */
+  public static Rule<Number> positive() {
+    return Rule.<Number>check(value -> !isNaN(value) && compare(value, 0) > 0, "positive")
+        .described(new Constraint(Constraint.Kind.RANGE, 1, Long.MAX_VALUE, null, List.of()));
+  }
+
+  /**
+   * Requires a number of zero or greater, compared exactly; NaN fails. Code {@code non_negative}.
+   *
+   * @return the rule
+   */
+  public static Rule<Number> nonNegative() {
+    return Rule.<Number>check(value -> !isNaN(value) && compare(value, 0) >= 0, "non_negative")
+        .described(new Constraint(Constraint.Kind.RANGE, 0, Long.MAX_VALUE, null, List.of()));
+  }
+
+  /**
    * Requires the whole text to match a regular expression, refusing input longer than {@value
    * #DEFAULT_PATTERN_INPUT_LIMIT} characters without matching it. Code {@code pattern}.
    *

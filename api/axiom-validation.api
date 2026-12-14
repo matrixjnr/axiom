@@ -107,6 +107,10 @@ public final class com.jsgalactic.axiom.validation.Rule<T> {
     descriptor: (J)Lcom/jsgalactic/axiom/validation/Rule;
   public static com.jsgalactic.axiom.validation.Rule<java.lang.Number> min(long);
     descriptor: (J)Lcom/jsgalactic/axiom/validation/Rule;
+  public static com.jsgalactic.axiom.validation.Rule<java.lang.Number> nonNegative();
+    descriptor: ()Lcom/jsgalactic/axiom/validation/Rule;
+  public static com.jsgalactic.axiom.validation.Rule<java.lang.Number> positive();
+    descriptor: ()Lcom/jsgalactic/axiom/validation/Rule;
   public static com.jsgalactic.axiom.validation.Rule<java.lang.Number> range(long, long);
     descriptor: (JJ)Lcom/jsgalactic/axiom/validation/Rule;
   public static com.jsgalactic.axiom.validation.Rule<java.lang.Object> notEmpty();

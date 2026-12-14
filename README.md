@@ -129,7 +129,11 @@ try (var client = TestClient.start(TasksApi.create())) {
 
 These three blocks are quoted from [`examples/readme`](examples/readme), which the build compiles and
 tests; `checkReadmeSnippets` fails when the README and the source differ.
-[`examples/rest-api`](examples/rest-api) is a complete version with tests.
+[`examples/rest-api`](examples/rest-api) is a complete version with tests. For a full
+production-style backend — auth roles, DTOs and builders, repositories and services over a real
+H2/Hikari database, OpenAPI and Swagger UI, logs, health and metrics — see the companion
+[Bookstore API](https://github.com/matrixjnr/axiom-bookstore), which is built against Axiom from
+its own repository.
 
 ## What works today
 

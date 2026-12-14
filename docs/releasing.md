@@ -8,7 +8,9 @@ nav_order: 4
 
 Nothing has been published yet. This page lists what the build does, what the owner
 must still do, and the steps for each release. Artifacts are published under the group
-`com.jsgalactic.axiom` (for example `com.jsgalactic.axiom:axiom`), which is also the Java
+`com.jsgalactic.axiom` (for example `com.jsgalactic.axiom:axiom`). The starter's published
+artifactId is `axiom` even though its Gradle project and source directory are named
+`axiom-starter`, so consumers must depend on `...:axiom`, not `...:axiom-starter`. The group is also the Java
 package root. It is the reverse of the project domain `axiom.jsgalactic.com`, so the
 namespace can be verified through DNS. The group and packages were `io.axiom` before
 the first release; nothing was ever published under that name, so no relocation is
