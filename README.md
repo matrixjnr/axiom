@@ -1,6 +1,6 @@
 <p align="center">
-  <img src="branding/logo.png" alt="Axiom mark" height="96" style="vertical-align: middle;">
-  <img src="branding/wordmark.png" alt="Axiom" width="320" style="vertical-align: middle; margin-left: 16px;">
+  <img src="branding/logo.svg" alt="Axiom mark" height="96" style="vertical-align: middle;">
+  <img src="branding/wordmark.svg" alt="Axiom" width="320" style="vertical-align: middle; margin-left: 16px;">
 </p>
 
 # Axiom

@@ -2,17 +2,16 @@
 
 | File | Use |
 | --- | --- |
-| `logo.png` | The mark as a PNG for README and social previews. |
-| `logo.svg` | Mark and custom vector wordmark for light backgrounds (documentation site). |
+| `logo.svg` | Mark and custom vector wordmark for light backgrounds (README and documentation site). |
 | `logo-dark.svg` | Mark and wordmark for dark backgrounds. |
 | `logo-mark.svg` | The mark alone as SVG: avatars, favicon source, slide corners. |
 | `favicon.svg` | Browser tab icon; the mark reads down to 16 px. |
-| `wordmark.svg`, `wordmark.png` | The wordmark alone, without the mark. |
+| `wordmark.svg` | The wordmark alone, without the mark. |
 
 The mark is three stacked chevrons on a navy tile: the teal upper layer is the live request path,
 the pale layers below are the stable foundations. Flat colors and broad strokes keep it legible at
-small sizes. The wordmark is custom vector lettering; the PNG is a raster export for documents
-that do not render SVG.
+small sizes. The wordmark is custom vector lettering; everything is committed as text SVG so the
+repository contains no generated binary assets.
 
 | Color | Value | Use |
 | --- | --- | --- |
