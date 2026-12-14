@@ -1381,6 +1381,17 @@
             <sha256 value="dfd3eaba5a40c942a9ac65cf0380fc2788caef8aeb0bfa58e27c6c95ff1450aa" origin="Verified against Maven Central SHA-256"/>
          </artifact>
       </component>
+      <component group="io.netty" name="netty-transport-native-epoll" version="4.2.21.Final">
+         <artifact name="netty-transport-native-epoll-4.2.21.Final-linux-aarch_64.jar">
+            <sha256 value="62f3cb2d4f4e6908802d534bebceb3b0c302da6de4bdd456913849bf41601162" origin="Verified against Maven Central SHA-256"/>
+         </artifact>
+         <artifact name="netty-transport-native-epoll-4.2.21.Final-linux-x86_64.jar">
+            <sha256 value="5f445ad7e8c793f6adee57876a71ed1a01d39992a6e9fda8bb2f72ad351599a6" origin="Verified against Maven Central SHA-256"/>
+         </artifact>
+         <artifact name="netty-transport-native-epoll-4.2.21.Final.pom">
+            <sha256 value="477fe4181e649a5bb88147a16c81a92f33525bc5811bd64f36908ed55517040d" origin="Verified against Maven Central SHA-256"/>
+         </artifact>
+      </component>
       <component group="io.netty" name="netty-transport-native-io_uring" version="4.2.20.Final">
          <artifact name="netty-transport-native-io_uring-4.2.20.Final-linux-aarch_64.jar">
             <sha256 value="2655539705fbd60ed2c0442fb00c8cba25eb98f102ddd5f19bb60fe93b927654" origin="Verified against Maven Central SHA-256"/>
