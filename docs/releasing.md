@@ -183,6 +183,19 @@ reviewed more closely than other dependency updates.
 - Keep the Netty family on one BOM version and the Jackson family on one BOM version;
   never bump a single artifact.
 
+## Verifying a published artifact
+
+The release signing public key is committed at `axiom-release-public-key.asc`
+(fingerprint `08CBDB8E8FE17A8E3282C65AFB6E06FB3B111000`). Every Central artifact ships
+with a `.asc` signature; verify one after downloading it:
+
+```sh
+gpg --import axiom-release-public-key.asc
+gpg --verify axiom-core-0.1.0.jar.asc axiom-core-0.1.0.jar
+```
+
+The key is also on `keys.openpgp.org`.
+
 ## Workflows
 
 - `build.yml`: `./gradlew clean check` and the hello smoke run on JDK 21, Linux, for

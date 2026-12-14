@@ -455,7 +455,8 @@ Details are in [build decisions](docs/build.md).
   [GraphQL](docs/graphql.md), [gRPC](docs/grpc.md), [JDBC](docs/jdbc.md),
   [WebSocket](docs/websocket.md)
 - [HTTP listeners](docs/http.md), [TLS](docs/tls.md), [execution and deadlines](docs/execution.md),
-  [admission](docs/admission.md), [benchmarks](docs/benchmarks.md)
+  [admission](docs/admission.md), [running in production](docs/production.md),
+  [benchmarks](docs/benchmarks.md)
 - [Build decisions](docs/build.md), [releasing](docs/releasing.md),
   [changelog](CHANGELOG.md)
 
