@@ -6,7 +6,7 @@ assertj = "3.27.7"
 jazzer = "0.30.0"
 jmh = "1.37"
 netty = "4.2.22.Final"
-jackson = "2.23.0"
+jackson = "2.23.1"
 jakarta-validation = "3.1.1"
 hibernate-validator = "9.2.0.Final"
 # JaCoCo agent and report tool, used through the Gradle jacoco plugin (toolVersion).
@@ -17,11 +17,11 @@ swagger-ui = "5.36.0"
 checkstyle = "14.3.0"
 # Formatting gate applied by Spotless to every Java source.
 google-java-format = "2.0.0"
-japicmp = "0.28.0"
+japicmp = "1.0.0"
 asm = "9.11.1"
 # Adapter dependencies are opt-in: only axiom-otel and axiom-metrics-micrometer resolve them.
-opentelemetry = "1.68.0"
-micrometer = "1.18.0"
+opentelemetry = "1.69.1"
+micrometer = "1.18.1"
 # gRPC adapter artifacts are opt-in: only axiom-grpc resolves them. Netty is shaded into
 # grpc-netty-shaded, so it cannot clash with the unshaded Netty of axiom-http.
 grpc = "1.86.0"
